@@ -5,15 +5,15 @@
 <h1 align="center">🃏 Mali Guild Games</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1-f29e3b" alt="Version 0.1">
+  <img src="https://img.shields.io/badge/version-0.1.2-f29e3b" alt="Version 0.1.2">
   <img src="https://img.shields.io/badge/WoW-Forever-8788ee" alt="WoW Forever">
   <img src="https://img.shields.io/badge/license-MIT-4d4066" alt="MIT license">
 </p>
 
-**The old-school online game room, rebuilt for your guild.** Open the lobby, start a table or pull up a chair at one, and play with your guildmates, with lobby chat, table chat and room for spectators. It starts with Four in a Row, Chess and Checkers, and more games are on the way. Nobody online? Practice against Jester, the computer.
+**The old-school online game room, rebuilt for your guild.** Open the lobby, start a table or pull up a chair at one, and play with your guildmates, with lobby chat, table chat and room for spectators. It starts with Darts, Greedle, Four in a Row, Chess and Checkers, and more games are on the way. Nobody online? Practice against Jester, the computer.
 
 > ### ⚠️ Early development
-> This is version 0.1, and it's early. You **will** most likely find bugs, so please report them, along with anything that feels off.
+> This is version 0.1.2, and it's early. You **will** most likely find bugs, so please report them, along with anything that feels off.
 >
 > More games are coming. I think this is a fun idea: I grew up on the old-school online game rooms, where you'd wander into a lobby, pull up a chair at a table, chat with whoever was there and play a few rounds. I want to bring that feeling to our guilds.
 >
@@ -31,12 +31,22 @@
 | **Checkers** | **Four in a Row** |
 | <img src="art/store/3-checkers.png" alt="A checkers game"> | <img src="art/store/4-four-in-a-row.png" alt="A Four in a Row game"> |
 
-<sub>Preview images, drawn from the addon's own art, colors and game positions. Real screenshots are coming soon.</sub>
+<sub>Preview images, drawn from the addon's own art, colors and game positions. Real screenshots, including Darts and Greedle, are coming soon.</sub>
 
 ## 🎲 Games so far
 
-These are the first three, and more are on the way.
+These are the first five, and more are on the way. Every game has a **?** in its window with a quick how-to-play.
 
+- **Darts:** 2 to 4 players, aiming with two sliders. Stop the line sweeping across, then the one sweeping down, and the dart flies where they cross.
+  - Four games: 301 (double in, double out), 501 (double out), Cricket and Cutthroat Cricket. The host picks one when starting the table, along with the aim speed (Easy, Normal or Hard) and whether to stop after 20 rounds.
+  - A proper scoreboard for each: remaining scores with a suggested finish for 301 and 501, and / X ⊗ marks for Cricket.
+  - Every dart gets a call where it lands ("Triple 20!", "Closed 18", "Bullseye!"), and every turn a summary.
+- **Greedle:** a goblin's game of greed for 2 to 6 players.
+  - Roll six dice, keep what scores, then bank your points or push your luck. Roll nothing worth keeping and you lose the whole turn.
+  - First to 5,000 sets off the final round.
+  - Glowing hints show which dice can score.
+  - Five dice sets to choose from: Classic, Tavern Bone, Mali Shard, Arcane and Fel.
+  - Nine table surfaces to roll on, from tavern felt to a solid oak slab to fel-scorched stone.
 - **Four in a Row:** drop discs and line up four.
 - **Chess:**
   - Full rules: castling, en passant, promotion, check, checkmate and stalemate, plus draws by repetition, the fifty-move rule, insufficient material or agreement.
@@ -45,22 +55,26 @@ These are the first three, and more are on the way.
 - **Checkers:**
   - American rules: jumps are required, multi-jumps must be finished, and pieces are crowned on the far row.
   - The pieces that must jump are outlined for you.
-- **Practice against Jester:** every game can be played against the computer, on Easy, Normal or Hard, at a practice table only you can see.
+- **Practice against Jester:** every game can be played against the computer (at Greedle he's a proper greedy goblin), on Easy, Normal or Hard, at a practice table only you can see.
 
 ## 🏠 The lobby
 
 - **Tables:** start one with **New table**.
   - Leave it open to everyone or make it invite only, and choose whether others may watch.
+  - Some games let the host pick how to play, like the Darts mode and aim speed.
   - Your table is marked and kept at the top of the list.
 - **Inviting:** click **+** beside a guildmate in the player list. They get a pop-up to accept or decline.
 - **Watching:** spectators see every move as it happens and stay for the rematch.
-- **Chat:** lobby chat for everyone with the addon, and table chat for the players and watchers at a table. Table chat also sits under the board while you play.
+- **Chat:** the Guild Lobby chat (named for your guild) for everyone with the addon, and table chat for the players and watchers at a table. Table chat also sits under the board while you play.
 - **Rematches:** the host starts the next game, and who goes first switches each game. Guests can ask for a rematch.
 
 ## 🎨 Make it yours
 
 - **Flavor:** colors, text size and fonts, shared with the rest of the Mali family. It's in the gear menus or `/mgg flavor`.
 - **Chess pieces:** Staunton, Classic, Mali Shard or Arcane.
+- **Dice:** Classic, Tavern Bone, Mali Shard, Arcane or Fel.
+- **Table surfaces:** four felts, goblin casino, oak, fel-scorched stone, desert sand or frozen lake.
+- **Dartboards:** Classic pub, Fel or Arcane, hung on any of the table surfaces, with your throws shown as darts or as simple X marks.
 - **Boards:** twelve color schemes for chess and checkers, or one that follows your Flavor colors.
 - **Player badges:** ring style or solid tokens in your class color.
 - **Game sounds:** on or off.
@@ -75,14 +89,15 @@ These are the first three, and more are on the way.
 ## 📌 Good to know
 
 - **Guild only.** Games run over your guild's addon channel, so everyone you play with needs the addon and must be in your guild.
-- **Keep it updated.** Players need the same version of a game to sit together. The lobby marks guildmates on an older version with **Update**.
+- **Keep it updated.** Players need the same version to play together. The player list marks guildmates on an **Older** or **Newer** version than yours, and the tooltip says what to do.
+- **Built to get through.** If a guildmate's messages can't reach you on the guild channel, the addon notices and whispers instead, so games and chat keep working. `/mgg debug report` shows how each guildmate is being reached.
 - **Trial accounts can't send addon messages** on WoW Forever, so they can only practice against Jester.
 - **Safe to /reload:** a game in progress comes back after a `/reload`. Only the current game is kept, and only briefly.
 
 ## 🔮 More games on the way
 
 Mali Guild Games is built so new games slot right into the same lobby, tables, chat and spectator view, so the collection will keep growing. On the wishlist:
-- dice games
+- more dice games
 - a naval battle game
 - Spades
 
@@ -98,6 +113,7 @@ Mali Guild Games is one of the Mali family of addons for WoW Forever. They share
 ## 🙏 Thanks
 
 - **Ithras Grimvalor**, for testing the very first tables and games.
+- **Storyhunter Xp**, for testing the games with me and helping find the bugs that need finding.
 - **The Inter typeface**, by Rasmus Andersson, under the SIL Open Font License (see `media/Inter-OFL.txt`).
 
 ## 🛠️ For developers
@@ -106,13 +122,15 @@ Mali Guild Games is plain Lua 5.1 for WoW Forever, with no libraries.
 
 | Path | What's there |
 | --- | --- |
-| `Comm.lua`, `Core.lua` | Addon messaging (rate-limited queue, presence, versions) |
+| `Comm.lua` | Talks to WoW: the rate-limited send queue, retries and receiving |
+| `Net.lua` | Who a message is for and how to reach them: one player, the guild or a table, with guild-channel checks and whispered fallbacks |
+| `Core.lua` | Presence, versions, slash commands and the debug tools |
 | `Tables.lua`, `Match.lua` | Host-owned tables, seats and watchers; moves, acks, resyncs and endings |
 | `Chat.lua` | Lobby and table chat |
 | `LobbyUI.lua`, `TableUI.lua`, `GameUI.lua`, `Parts.lua` | Windows and shared UI pieces |
 | `Style.lua`, `Widgets.lua`, `Flavor.lua` | The Mali Style Kit, shared across the Mali family |
 | `games/` | One rules file, one board file and one computer player per game |
-| `media/` | Fonts, icons, piece art and letter badges |
+| `media/` | Fonts, icons, piece art, dice, dartboards, table surfaces and letter badges |
 | `art/` | Python scripts that draw every piece, icon and image in `media/` and `art/store/` |
 | `tests/` | Rules tests and a multi-client network simulation |
 
@@ -123,18 +141,21 @@ texlua tests/comm-test.lua         # lobby, tables, network play, the UI
 texlua tests/chess-test.lua quick  # chess rules, including perft
 texlua tests/checkers-test.lua     # checkers rules, perft and the computer
 texlua tests/four-test.lua         # Four in a Row rules and the computer
+texlua tests/greedle-test.lua      # Greedle scoring, turns and the computer
+texlua tests/darts-test.lua        # Darts board, all four modes, finishes and the computer
 ```
 
-`comm-test.lua` runs several pretend clients over a simulated guild channel, with the server's message limits, lost and reordered messages, reloads and roster changes.
+`comm-test.lua` runs several pretend clients over a simulated guild channel, with the server's message limits, lost and reordered messages, a player whose guild messages never arrive, reloads and roster changes.
 
-**Redrawing the art.** You need Python 3 with Pillow. For example, `python3 art/make_chess_pieces.py out --game` redraws the chess pieces. The scripts look for the Inter and Crimson Text fonts in system font folders, so you may need to adjust those paths.
+**Redrawing the art.** You need Python 3 with Pillow (and NumPy and SciPy for the dice surfaces and dartboards). For example, `python3 art/make_chess_pieces.py out --game` redraws the chess pieces. The scripts look for the Inter and Crimson Text fonts in system font folders, so you may need to adjust those paths.
 
 **Adding a game.** A game is three files in `games/`:
 - **Rules:** registered with `ns.RegisterGame(id, game)`. It provides `New`, `Turn`, `Legal`, `Apply`, `Result`, `Save` and `Load`. `Save` must fit one addon message and contain no colons.
 - **Board:** `game.Board(parent)` returns a frame with `width`, `height` and `Update(state, mine, canPlay, result)`.
 - **Optional computer player:** `game.Bot(state, seat, level, yield)` plus `game.botLevels`.
+- **Optional extras:** `game.modes` and `game.tableRules` for choices the host makes per table, `game.options` for personal display options, `game.rules` for the How to play panel, and `minSeats` with `Drop(state, seat)` for games that start short-handed and carry on when someone leaves.
 
-Tables, chat, watching, rematches, resyncs, the gear menu and practice tables all come for free. `games/FourInARow.lua` is the smallest example.
+Tables, chat, watching, rematches, resyncs, the gear menu and practice tables all come for free, and games never touch the network themselves. `games/FourInARow.lua` is the smallest example.
 
 **Packaging.** `.pkgmeta` leaves `art/` and `tests/` out of CurseForge builds.
 

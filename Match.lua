@@ -1,10 +1,9 @@
 local _, ns = ...
 local comm, T = ns.comm, ns.tables
 
--- Runs the game at your current table. Moves go out on the guild channel,
--- tagged with the table, so players and watchers all receive them. Other
--- players acknowledge each move; the host's copy is the one everyone
--- resyncs from when anything disagrees.
+-- Runs the game at your current table. Moves go to everyone at the table,
+-- tagged with it. Other players acknowledge each move; the host's copy is the
+-- one everyone resyncs from when anything disagrees.
 local M = {}
 ns.match = M
 
@@ -14,6 +13,7 @@ local BOT_CONSIDERS = 1.2
 local BOT_BUDGET = 0.012
 local RESEND_AFTER = 3
 local RESEND_TRIES = 5
+local ACK_AGAIN = 2
 local SYNC_WAIT = 5
 
 local match
@@ -122,7 +122,7 @@ function M.OfferDraw()
         end)
         return true
     end
-    comm.Send("DRAWOFFER", "WHISPER", opponent, { t.id, match.gameNumber, match.seq })
+    ns.net.ToPlayer(opponent, "DRAWOFFER", { t.id, match.gameNumber, match.seq })
     ns.chat.Notice("table", "You offered a draw.")
     Changed()
     return true
@@ -136,11 +136,10 @@ function M.AnswerDraw(accept)
     end
     match.drawOffer = nil
     if accept then
-        comm.Send("DRAW", "GUILD", nil, { t.id, match.gameNumber, match.seq })
-        comm.Send("DRAW", "WHISPER", offer.from, { t.id, match.gameNumber, match.seq })
+        ns.net.ToTable(t, "DRAW", { t.id, match.gameNumber, match.seq })
         Finish({ draw = true, reason = "agreement" })
     else
-        comm.Send("DRAWNO", "WHISPER", offer.from, { t.id, match.gameNumber })
+        ns.net.ToPlayer(offer.from, "DRAWNO", { t.id, match.gameNumber })
         ns.chat.Notice("table", "You declined the draw.")
         Changed()
     end
@@ -186,7 +185,7 @@ function M.AskRematch()
         return false
     end
     match.asked = true
-    comm.Send("REMATCH", "WHISPER", t.host, { t.id, match.gameNumber })
+    ns.net.ToPlayer(t.host, "REMATCH", { t.id, match.gameNumber })
     ns.chat.Notice("table", "You asked " .. ns.FirstName(t.host) .. " for a rematch.")
     Changed()
     return true
@@ -203,11 +202,26 @@ comm.On("REMATCH", function(sender, _, _, id, gameNumber)
     Changed()
 end)
 
+-- Every client derives the same seed from the table and game number, so games
+-- with dice roll the same everywhere without sending the rolls.
+local function Seed(id, gameNumber)
+    local h = 0
+    for i = 1, #id do
+        h = (h * 31 + id:byte(i)) % 2147483629
+    end
+    return (h * 131 + gameNumber) % 2147483629 + 1
+end
+
 function M.Begin(t, gameNumber, first)
     local game = ns.games[t.game]
+    local active = {}
+    for seat, seated in ipairs(t.seats) do
+        active[seat] = seated and true or nil
+    end
     match = {
         tableId = t.id, game = game, gameNumber = gameNumber, first = first,
-        state = game.New(#t.seats, first), seq = 0,
+        state = game.New(#t.seats, first, Seed(t.id, gameNumber), active, t.mode,
+            ns.TableRules(t.game, t.rules)), seq = 0,
     }
     Changed()
     M.BotCheck()
@@ -258,8 +272,9 @@ local function OtherPlayers(t)
     return others
 end
 
-local function SendMove(fields)
-    comm.Send("MOVE", "GUILD", nil, fields)
+-- The retry clock starts once the move has actually gone out, not while it waits in the queue.
+local function SendMove(fields, sent)
+    ns.net.ToTable(MyTable(), "MOVE", fields, sent)
 end
 
 local RequestSync
@@ -286,11 +301,13 @@ local function ScheduleResend(pending)
                 lastSync = 0
                 RequestSync(t)
             end
-            ns.Print("Your last move had trouble getting through, so the game is being resynced.")
+            if not match.warned then
+                match.warned = true
+                ns.Print("Your last move had trouble getting through, so the game is being resynced.")
+            end
             return
         end
-        SendMove(pending.fields)
-        ScheduleResend(pending)
+        SendMove(pending.fields, function() ScheduleResend(pending) end)
     end)
 end
 
@@ -305,9 +322,9 @@ function M.Play(move)
     ClearOffers()
     if not t.practice then
         local fields = { match.tableId, match.gameNumber, match.seq, seat, move, Hash(match.game.Save(match.state)) }
-        SendMove(fields)
-        match.pending = { seq = match.seq, need = OtherPlayers(t), fields = fields, tries = 0 }
-        ScheduleResend(match.pending)
+        local pending = { seq = match.seq, need = OtherPlayers(t), fields = fields, tries = 0 }
+        match.pending = pending
+        SendMove(fields, function() ScheduleResend(pending) end)
     end
     Changed()
     local result = match.game.Result(match.state)
@@ -352,11 +369,14 @@ local function BotMove(job, move)
     local result = match.game.Result(match.state)
     if result then
         Finish(result)
+        return
     elseif not ns.GameShown() then
         ns.GameSound("turn")
     else
         ns.GameSound("move")
     end
+    -- In some games a turn takes several moves.
+    M.BotCheck()
 end
 
 thinker:SetScript("OnUpdate", function(self)
@@ -401,7 +421,8 @@ function M.BotCheck()
     match.thinking = true
     thinker.job = {
         match = match, seq = match.seq, seat = seat, level = t.level, copy = copy,
-        routine = coroutine.create(game.Bot), readyAt = GetTime() + BOT_DELAY + math.random() * BOT_DELAY_SPREAD,
+        routine = coroutine.create(game.Bot),
+        readyAt = GetTime() + (game.botPace or BOT_DELAY) + math.random() * BOT_DELAY_SPREAD,
     }
     thinker:Show()
 end
@@ -411,7 +432,7 @@ function RequestSync(t)
         return
     end
     lastSync = GetTime()
-    comm.Send("SYNC", "WHISPER", t.host, { t.id })
+    ns.net.ToPlayer(t.host, "SYNC", { t.id })
 end
 
 -- How a game ended, when the position alone can't say: "r2" seat 2 resigned,
@@ -445,15 +466,37 @@ function M.SendState(name)
     if not t or not match or match.tableId ~= t.id then
         return
     end
-    comm.Send("STATE", "WHISPER", name, { t.id, match.gameNumber, match.seq, match.first, EndCode(match.result) },
+    ns.net.ToPlayer(name, "STATE", { t.id, match.gameNumber, match.seq, match.first, EndCode(match.result) },
         nil, { tail = match.game.Save(match.state) })
 end
 
 -- Leaving mid-game forfeits, whichever of the resign or the seat change arrives first.
-function M.PlayerLeft(seat)
-    if match and not match.result then
-        Finish({ winner = 3 - seat, left = seat })
+local function BotTurnCheck()
+    if M.BotCheck then M.BotCheck() end
+end
+
+-- Returns true when this ends the game. Games with Drop carry on without
+-- the player while enough remain; the rest end as a forfeit.
+local function Drop(seat)
+    local result = match.game.Drop(match.state, seat)
+    if result then
+        Finish(result)
+        return true
     end
+    BotTurnCheck()
+    Changed()
+    return false
+end
+
+function M.PlayerLeft(seat)
+    if not match or match.result then
+        return false
+    end
+    if match.game.Drop then
+        return Drop(seat)
+    end
+    Finish({ winner = 3 - seat, left = seat })
+    return true
 end
 
 function M.Resign()
@@ -461,30 +504,41 @@ function M.Resign()
     if not match or match.result or not seat then
         return
     end
-    if Practice() then
-        Finish({ winner = 3 - seat, resigned = seat })
-        return
+    if not Practice() then
+        local fields = { match.tableId, match.gameNumber, seat }
+        ns.net.ToTable(MyTable(), "RESIGN", fields)
     end
-    local fields = { match.tableId, match.gameNumber, seat }
-    comm.Send("RESIGN", "GUILD", nil, fields)
-    -- A whispered copy to each player, since a lost guild message would leave them waiting.
-    for _, name in pairs(OtherPlayers(MyTable())) do
-        comm.Send("RESIGN", "WHISPER", name, fields)
+    if match.game.Drop then
+        Drop(seat)
+        return
     end
     Finish({ winner = 3 - seat, resigned = seat })
 end
 
-comm.On("MOVE", function(sender, channel, _, id, gameNumber, seq, seat, move, hash)
+-- Moves arrive by the guild channel and by whisper; the second copy is only acknowledged.
+local function Ack(sender, id, gameNumber, seq)
+    local key = sender:lower() .. "#" .. seq
+    match.acked = match.acked or {}
+    if match.acked[key] and GetTime() - match.acked[key] < ACK_AGAIN then
+        return
+    end
+    match.acked[key] = GetTime()
+    ns.net.ToPlayer(sender, "MACK", { id, gameNumber, seq })
+end
+
+comm.On("MOVE", function(sender, _, _, id, gameNumber, seq, seat, move, hash)
     local t = MyTable()
-    if channel ~= "GUILD" or not t or t.id ~= id then
+    if not t or t.id ~= id then
         return
     end
     gameNumber, seq, seat = tonumber(gameNumber), tonumber(seq), tonumber(seat)
     if not match or match.tableId ~= id or gameNumber ~= match.gameNumber then
+        ns.Log("MOVE from " .. sender .. " is for another game; asking for the table's state")
         RequestSync(t)
         return
     end
     if not seat or not Same(t.seats[seat], sender) then
+        ns.Log("MOVE from " .. sender .. " ignored: not seated at seat " .. tostring(seat))
         return
     end
     -- The game is over here; whoever is still moving missed the ending.
@@ -497,10 +551,11 @@ comm.On("MOVE", function(sender, channel, _, id, gameNumber, seq, seat, move, ha
     local mine = M.MySeat()
     if seq <= match.seq then
         if mine then
-            comm.Send("MACK", "WHISPER", sender, { id, gameNumber, seq })
+            Ack(sender, id, gameNumber, seq)
         end
         return
     elseif seq > match.seq + 1 or not match.game.Legal(match.state, seat, move) then
+        ns.Log("MOVE " .. seq .. " from " .. sender .. " doesn't follow move " .. match.seq .. "; resyncing")
         RequestSync(t)
         return
     end
@@ -508,7 +563,7 @@ comm.On("MOVE", function(sender, channel, _, id, gameNumber, seq, seat, move, ha
     match.seq = seq
     ClearOffers()
     if mine then
-        comm.Send("MACK", "WHISPER", sender, { id, gameNumber, seq })
+        Ack(sender, id, gameNumber, seq)
     end
     if Hash(match.game.Save(match.state)) ~= hash then
         if T.Mine() == t then
@@ -573,6 +628,10 @@ comm.On("RESIGN", function(sender, channel, _, id, gameNumber, seat)
         or tonumber(gameNumber) ~= match.gameNumber or not seat or not Same(t.seats[seat], sender) then
         return
     end
+    if match.game.Drop then
+        Drop(seat)
+        return
+    end
     Finish({ winner = 3 - seat, resigned = seat })
 end)
 
@@ -596,17 +655,19 @@ ns.Listen("TABLES", function()
         RequestSync(t)
     end
     -- The host says this game is over but we never saw how: ask.
-    if match and t and not match.result and t.state ~= "playing" and T.IsFull(t)
+    if match and t and not match.result and t.state ~= "playing" and T.Ready(t)
         and (t.gameNumber or 0) == match.gameNumber and T.Mine() ~= t then
         RequestSync(t)
     end
-    if match and t and not match.result and t.state ~= "playing" then
-        local seated = 0
-        for _, name in ipairs(t.seats) do
-            if name then seated = seated + 1 end
+    -- Someone left a game that plays on: drop them here too.
+    if match and t and not match.result and t.state == "playing" and match.game.Drop then
+        for _, seat in ipairs({ unpack(match.state.active or {}) }) do
+            if not t.seats[seat] and not match.result then
+                Drop(seat)
+            end
         end
-        if seated < #t.seats then
-            Finish({ abandoned = true })
-        end
+    end
+    if match and t and not match.result and t.state ~= "playing" and not T.Ready(t) then
+        Finish({ abandoned = true })
     end
 end)

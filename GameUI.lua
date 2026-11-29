@@ -38,6 +38,44 @@ local function OptionsMenu(window, gear, game)
     ns.Listen("SOUNDS", function() menu:Refresh() end)
     return menu
 end
+-- How to play: the game's own short rules, in a panel beside its window.
+local function RulesPanel(window, game)
+    local panel = CreateFrame("Frame", nil, window)
+    panel:SetPoint("TOPLEFT", window, "TOPRIGHT", 4, 0)
+    panel:SetPoint("BOTTOMLEFT", window, "BOTTOMRIGHT", 4, 0)
+    panel:SetWidth(280)
+    panel:EnableMouse(true)
+    style.Panel(panel)
+    panel:Hide()
+    ns.ui.Label(panel, "How to play " .. game.name, 14, -14, "GameFontNormal")
+    local scroll = CreateFrame("ScrollFrame", nil, panel)
+    scroll:SetPoint("TOPLEFT", 14, -42)
+    scroll:SetPoint("BOTTOMRIGHT", -14, 14)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(252, 10)
+    scroll:SetScrollChild(content)
+    local y = 0
+    for _, section in ipairs(game.rules) do
+        local heading = parts.Text(content, "GameFontNormalSmall")
+        heading:SetPoint("TOPLEFT", 0, -y)
+        heading:SetText(section[1])
+        local body = parts.Text(content, "GameFontHighlightSmall")
+        body:SetPoint("TOPLEFT", 0, -y - 16)
+        body:SetWidth(252)
+        body:SetJustifyH("LEFT")
+        body:SetText(section[2])
+        y = y + 16 + math.max(14, body:GetStringHeight() or 14) + 14
+    end
+    content:SetHeight(y)
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        local range = math.max(0, y - self:GetHeight())
+        self:SetVerticalScroll(math.max(0, math.min(range, self:GetVerticalScroll() - delta * 30)))
+    end)
+    style.Prime(panel)
+    return panel
+end
+
 local current
 local lastGame
 
@@ -115,6 +153,33 @@ local function GameWindow(game)
         window.gear = style.IconButton(window, "gear", 22, 14)
         window.gear:SetPoint("TOPRIGHT", -34, -8)
         window.watching:SetPoint("RIGHT", window.gear, "LEFT", -12, 0)
+        if game.rules then
+            window.help = style.IconButton(window, "help", 22, 14)
+            window.help:SetPoint("RIGHT", window.gear, "LEFT", -6, 0)
+            window.watching:SetPoint("RIGHT", window.help, "LEFT", -12, 0)
+            window.rules = RulesPanel(window, game)
+            window.help:SetScript("OnClick", function()
+                window.rules:SetShown(not window.rules:IsShown())
+                style.SetIconActive(window.help, window.rules:IsShown())
+                window.help.pulse = nil
+                window.help:SetAlpha(1)
+                ns.db.seenRules = ns.db.seenRules or {}
+                ns.db.seenRules[game.id] = true
+            end)
+            window.help:HookScript("OnEnter", function(self) ns.ui.Tip(self, "How to play", game.name .. " rules") end)
+            window.help:HookScript("OnLeave", function() GameTooltip:Hide() end)
+            -- The first time you play a game, the ? pulses so you know it's there.
+            window:HookScript("OnShow", function()
+                window.help.pulse = not (ns.db.seenRules and ns.db.seenRules[game.id])
+            end)
+            local clock = 0
+            window.help:HookScript("OnUpdate", function(self, delta)
+                if self.pulse then
+                    clock = clock + delta
+                    self:SetAlpha(0.45 + 0.55 * math.abs(math.cos(clock * 3)))
+                end
+            end)
+        end
         window.menu = OptionsMenu(window, window.gear, game)
         window.gear:HookScript("OnEnter", function(self) ns.ui.Tip(self, "Options", game.name .. " options, sounds and Flavor") end)
         window.gear:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -218,16 +283,20 @@ end
 local function Names(t)
     local names = {}
     for _, seated in ipairs(t.seats) do
-        names[#names + 1] = seated and ns.FirstName(seated) or "?"
+        if seated then
+            names[#names + 1] = ns.FirstName(seated)
+        elseif #t.seats == 2 then
+            names[#names + 1] = "?"
+        end
     end
-    return table.concat(names, " vs ")
+    return table.concat(names, #names > 2 and ", " or " vs ")
 end
 
 local function Refresh()
     local match = ns.match.Current()
     local t = match and T.Get(match.tableId)
     -- A finished game whose table has lost a player is over for good: back to the table.
-    if not match or not t or T.Where(ns.player) ~= t or (match.result and not T.IsFull(t)) then
+    if not match or not t or T.Where(ns.player) ~= t or (match.result and not T.Ready(t)) then
         if current then current:Hide() end
         current = nil
         return
@@ -242,7 +311,7 @@ local function Refresh()
     local canPlay = seat ~= nil and not match.result and game.Turn(match.state) == seat
     local _, role = T.Where(ns.player)
     local watcher = role == "watch"
-    style.SetText(window.title, game.name .. ": " .. Names(t) .. (watcher and "  |cff9d9d9d(watching)|r" or ""))
+    style.SetText(window.title, ns.GameLabel(game.id, t.mode) .. ": " .. Names(t) .. (watcher and "  |cff9d9d9d(watching)|r" or ""))
     SetChat(window, not t.practice)
     window.watching:SetShown(t.watch and true or false)
     window.watching.total = t.watcherCount or 0
@@ -274,8 +343,8 @@ local function Refresh()
     end
     -- The host always sees Rematch after a game; it waits, greyed out, for a full table.
     window.rematch:SetShown(hosting and match.result ~= nil)
-    window.rematch:SetEnabled(T.IsFull(t))
-    window.wanted = hosting and match.wanted and T.IsFull(t) or false
+    window.rematch:SetEnabled(T.Ready(t))
+    window.wanted = hosting and match.wanted and T.Ready(t) or false
     if not window.wanted then
         window.rematch:SetAlpha(1)
     end

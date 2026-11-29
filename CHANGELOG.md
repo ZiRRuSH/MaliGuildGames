@@ -1,5 +1,51 @@
 # 📜 Changelog
 
+## 0.1.2
+
+**Getting messages through.** Everyone needs 0.1.2 to play together; older versions show up as **Older** in the player list.
+
+- **Games and chat no longer depend on the guild channel alone.** Testing turned up a guildmate whose messages on the guild channel never reached anyone, while whispers worked fine. That meant their moves and chat silently went missing.
+  - Each copy of the addon now checks that its guild messages reach every guildmate it hears from. Anyone they don't reach gets whispered copies instead: lobby chat, table listings and hellos.
+  - Moves, table chat, resignations and draws also go by whisper to everyone seated at the table, so a game never hangs on the guild channel.
+  - Copies that arrive both ways are used once.
+- **Guildmates find each other more reliably:** a short hello every few minutes catches anyone who missed the first one, and someone nobody answers reaches out by whisper.
+- **Easier to diagnose:**
+  - `/mgg debug report` shows, for each guildmate, whether the guild channel reaches them, when you last heard from them each way, what's waiting to send, and any recent errors.
+  - The message log now records what arrives, not just what goes out, and why anything was ignored.
+  - An error while handling one message is logged and reported once, and never stops the next message.
+- **Lobby:**
+  - Lobby chat is now the **Guild Lobby**, named for your guild ("Hearth & Halberd Lobby").
+  - Guildmates on another version show **Older** or **Newer** (instead of "Update"), and the tooltip explains what to do.
+- **Fixes:**
+  - A move waiting in a busy send queue no longer counts as unanswered. It used to be sent again and again, which made the backlog worse.
+  - "Trouble getting through" is said once per game instead of every time.
+  - Starting a table with empty seats no longer tries to message the empty seats.
+  - A Darts game where someone had left could look different after a resync, which could make it resync again.
+
+## 0.1.1
+
+**Two new games, and a lot of polish.** Still early, so please keep the bug reports coming.
+
+- **Darts, for 2 to 4 players:**
+  - Aim with two sliders: stop the line sweeping across, then the one sweeping down, and the dart flies where they cross.
+  - 301 (double in, double out), 501 (double out), Cricket and Cutthroat Cricket.
+  - The host sets the aim speed (Easy, Normal or Hard) and whether the game stops after 20 rounds.
+  - Scoreboards for each: remaining scores with a suggested finish, or / X ⊗ marks for Cricket.
+  - Calls pop up where each dart lands, plus a summary after every turn.
+  - Three boards (Classic pub, Fel, Arcane) on any wall, and throws shown as darts or X marks.
+- **Greedle, a goblin's dice game for 2 to 6 players:**
+  - Roll six dice, keep what scores, then bank or push your luck. First to 5,000 sets off the final round.
+  - Glowing hints show which dice can score, and a pick that can't score tells you why.
+  - Five dice sets and nine table surfaces to roll on.
+- **Tables for more than two:** dice and darts tables can start with two players seated, and the rest play on if someone leaves.
+- **Table modes and rules:** a game can offer more than one way to play, picked by the host when starting the table and shown everywhere the table is named.
+- **How to play:** every game window has a **?** with the rules.
+- **Chess and Checkers:** square selection frames instead of rings, and corner marks on squares you can capture.
+- **Crisper art:** bigger player badges and smoother shrinking for every icon, piece and badge.
+- **Fixes:**
+  - Rematch and Show game no longer overlap in the table window after a game.
+  - Red buttons stay red on hover.
+
 ## 0.1
 
 **The first public release.** It's early days, so expect rough edges and please report bugs.
@@ -28,6 +74,97 @@
 - **Checkers** shows just the board and the taken pieces, without a move list.
 
 ## Test builds
+
+### 0.1.1-test8
+
+- **Darts calls pop up where the dart lands,** rise and fade, over a dark backing so they read on any board.
+  - Bigger and brighter for better hits: plain singles, doubles in the secondary color, triples in the accent color, and the bullseye in gold with a pop.
+  - Each call says what the dart did: its points in 301 and 501 ("Triple 20  60", or "No double yet"), or "Closed 20", "+40" and "+38 to Jester" in Cricket and Cutthroat.
+- **A turn summary** pops up in the middle of the board after each turn: "Turn: 100", "5 marks" or "Bust!".
+
+### 0.1.1-test7
+
+- **Darts table rules,** picked by the host in New table and the same for everyone at the table:
+  - **Aim speed:** Easy (the lines sweep slower), Normal or Hard (faster).
+  - **Stop after 20 rounds:** on by default. Turn it off and the game runs until someone checks out or closes everything.
+  - The scoreboard shows the rules in play, and so does the table's tooltip in the lobby when they differ from the defaults.
+- **Show throws as X marks:** a new gear menu option. A small X in the thrower's color shows where each dart landed, instead of the dart itself.
+- **Fixes:**
+  - The scoreboard's game name no longer runs into the round counter.
+  - The status line uses smaller text and wraps.
+  - The footer no longer repeats the throwing instructions.
+- **Darts is now version 2:** players on test6 and test7 can't sit at the same darts table, since their games would drift apart.
+
+### 0.1.1-test6
+
+**Darts, for 2 to 4 players.**
+
+- **Aiming with sliders:** a line sweeps across the board, and you click to stop it. Then a line sweeps up and down, and you click again. The dart flies where they cross, give or take a steady hand. The lines move fastest through the middle, so the 20 takes timing.
+- **Four games:**
+  - **301:** nothing counts until you hit a double, and you finish on a double.
+  - **501:** any dart starts you scoring, and you finish on a double.
+  - In both, going below zero or leaving 1 is a bust: your score goes back to where the turn started.
+  - **Cricket:** 15 to 20 and the bull. Three marks close a number, and extra hits score while anyone else is still open. Close everything with the most points to win.
+  - **Cutthroat:** extra hits give points to everyone still open, and the fewest points wins.
+  - After 20 rounds, the best score wins.
+- **Scoreboards:**
+  - For 301 and 501: each player's remaining score and last turn, plus a suggested finish (for example "T20 T19 D12") whenever one is possible.
+  - For Cricket: / X ⊗ marks in a grid with everyone's points.
+- **Practice against Jester:** he aims like a pub regular, at the right finish in 301 and 501 and at the best number in Cricket. Easy sprays the board, and Hard hits triples often but not always.
+- **Your choice of board** (Classic pub, Fel or Arcane) **and wall** (any table surface, oak by default).
+- **Table modes:** a game can now offer more than one way to play. The host picks it in New table, and the lobby, the table window and the game window all show it, for example "Darts · Cricket".
+
+### 0.1.1-test5
+
+- **Oak table is now one solid slab** of oak, with grain arcing across the whole top, a knot and an oiled sheen. No more planks or seams.
+- **Removed Rune circle, Hide drum, Dwarven forge and Sidewalk.** Their seams and stitches showed where the picture repeated, so they looked like tiles instead of a table. If you had one picked, you're back on Tavern felt.
+
+### 0.1.1-test4
+
+- **Table surfaces for Greedle:** the dice now land on a table instead of a plain panel, and each die casts a soft shadow. Choose one under "Table surface" in the gear menu:
+  - Tavern felt (the default), Crimson felt, Royal felt and Arcane felt.
+  - Goblin casino, Oak table, Sidewalk, Fel-scorched stone, Dwarven forge, Hide drum, Rune circle, Desert sand and Frozen lake.
+  - Your theme keeps the plain panel.
+- **Fix:** after a game, Rematch and Show game no longer sit on top of each other in the table window.
+- **Fix:** red buttons (Close, Leave, Close table, Leave seat) stay red when you hover over them, instead of filling with the Flavor's highlight color.
+
+### 0.1.1-test3
+
+- **Greedle tells you what scores:**
+  - The dice you could keep glow softly. You can turn that off in the gear menu.
+  - Picking one that can't score says why, for example "A single 6 doesn't score. Keep 1s, 5s, or three or more of a kind."
+- **The Greedle scoreboard uses character first names,** with your own row marked "(you)".
+- **Square selections:**
+  - Chess and checkers mark the selected piece with a square border, not a ring. Checkers pieces that must jump get the same border.
+  - Chess squares you can capture on get corner marks.
+  - Picked Greedle dice get an outline the shape of the die.
+- **Fix:** Greedle's doubled scores always stay whole numbers, so a saved game loads back exactly.
+
+### 0.1.1-test2
+
+**Greedle: a goblin's game of greed.**
+
+- **The game:** 2 to 6 players.
+  - Roll six dice, set aside the ones that score, then bank your points or roll the rest for more.
+  - A roll with nothing to keep loses the whole turn.
+  - Set aside all six and you roll all six again (hot dice).
+- **Scoring:**
+  - Single 1: 100. Single 5: 50.
+  - Three of a kind: the face × 100 (three 1s: 1,000). Each extra matching die doubles it.
+  - A 1 to 6 straight or three pairs: 1,500.
+- **The finish:** first to 5,000 sets off the final round, and everyone else gets one last turn to beat them.
+- **Tables for more than two:** the host can start once two players are seated. If someone leaves mid-game, the rest play on.
+- **Five dice sets:** Classic, Tavern Bone, Mali Shard, Arcane and Fel, picked in the gear menu. Dice tumble when they roll (you can turn that off).
+- **Practice against Jester,** who plays whole turns on his own, from careless on Easy to properly greedy on Hard.
+- **How to play:** a **?** in every game's window opens a short rules panel. It pulses the first time you play a game, so new players find it.
+
+### 0.1.1-test1
+
+- **Crisper small icons.**
+  - Player badges are bigger: 24 px in the lobby and at the table.
+  - The seats on lobby table pictures go from 17 to 22 px, and the pictures themselves grow to match.
+- **Smoother shrinking for all of the addon's art.** Pieces, icons and badges now shrink using pre-made smaller copies (trilinear filtering) rather than blended pixels, which keeps thin rings and letters sharp.
+
 
 These are the private test builds that led up to 0.1, newest first.
 

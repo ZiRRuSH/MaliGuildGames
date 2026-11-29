@@ -1,0 +1,12 @@
+# Build output
+*.zip
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and systems
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

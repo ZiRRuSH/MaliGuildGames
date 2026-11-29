@@ -8,8 +8,9 @@ local MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT = 620, 460, 1200, 1000
 local SIDE = 210
 local MARGIN, GAP = 14, 16
 local HEADER_TOP, RULE_Y = -48, -78
-local TABLE_HEIGHT, TABLE_TOP = 60, -86
-local PLAYER_HEIGHT, PLAYER_TOP = 28, -84
+local TABLE_HEIGHT, TABLE_TOP = 66, -86
+local PLAYER_HEIGHT, PLAYER_TOP = 30, -84
+local PICTURE, BADGE = 64, 24
 local CHAT_MIN = 150
 local STATUS = {
     lobby = "|cff9d9d9dIn lobby|r",
@@ -69,7 +70,7 @@ local function Describe(t)
     if t.watcherCount > 0 then
         text = text .. ", " .. t.watcherCount .. " watching"
     end
-    return ns.games[t.game].name .. "  |cff9d9d9d" .. text .. "|r"
+    return ns.GameLabel(t.game, t.mode) .. "  |cff9d9d9d" .. text .. "|r"
 end
 
 local function RefreshTables()
@@ -140,8 +141,14 @@ local function RefreshPlayers()
             style.SetText(row.name, name)
             local status, t = T.StatusOf(name)
             local peer = ns.peers[name]
-            local outdated = peer and ns.CompareVersions(peer.version, ns.VERSION) < 0
-            row.status:SetText(outdated and "|cffff9f40Update|r" or STATUS[status])
+            local compared = peer and ns.CompareVersions(peer.version, ns.VERSION) or 0
+            if compared < 0 then
+                row.status:SetText("|cff9d9d9dOlder|r")
+            elseif compared > 0 then
+                row.status:SetText("|cffff9f40Newer|r")
+            else
+                row.status:SetText(STATUS[status])
+            end
             row.where = t
             row.version = peer and peer.version
             row.invite:SetShown(canInvite and status ~= "seated" and status ~= "playing" or false)
@@ -153,10 +160,16 @@ local function RefreshPlayers()
     window.noPlayers:SetShown(#list == 0)
 end
 
+local function LobbyName()
+    local guild = GetGuildInfo and GetGuildInfo("player")
+    return guild and guild ~= "" and (guild .. " Lobby") or "Guild Lobby"
+end
+
 local function Refresh()
     if not window or not window:IsShown() then
         return
     end
+    window.chatLabel:SetText(LobbyName())
     RefreshTables()
     RefreshPlayers()
 end
@@ -164,10 +177,10 @@ end
 local function CreateTableRow()
     local row = CreateFrame("Frame", nil, window)
     row:SetHeight(TABLE_HEIGHT)
-    row.picture = parts.TablePicture(row, 56)
+    row.picture = parts.TablePicture(row, PICTURE)
     row.picture:SetPoint("LEFT", 0, 0)
     row.name = parts.Text(row, "GameFontHighlight")
-    row.name:SetPoint("BOTTOMLEFT", row, "LEFT", 68, 2)
+    row.name:SetPoint("BOTTOMLEFT", row, "LEFT", PICTURE + 12, 2)
     row.tag = parts.Text(row, "GameFontHighlightSmall")
     row.tag:SetPoint("LEFT", row.name, "RIGHT", 8, 0)
     row.lock = parts.Icon(row, "lock", 12, "accent")
@@ -188,7 +201,7 @@ local function CreateTableRow()
     Paint()
     parts.OnRepaint(Paint)
     row.detail = parts.Text(row, "GameFontHighlightSmall")
-    row.detail:SetPoint("TOPLEFT", row, "LEFT", 68, -3)
+    row.detail:SetPoint("TOPLEFT", row, "LEFT", PICTURE + 12, -3)
     row.sit = parts.Button(row, "Sit", 60)
     row.sit:SetPoint("RIGHT", -72, 0)
     row.sit:SetScript("OnClick", function()
@@ -218,10 +231,10 @@ local function CreatePlayerRow()
     local row = CreateFrame("Frame", nil, window)
     row:SetSize(SIDE, PLAYER_HEIGHT)
     row:EnableMouse(true)
-    row.avatar = parts.Avatar(row, 20)
+    row.avatar = parts.Avatar(row, BADGE)
     row.avatar:SetPoint("LEFT", 2, 0)
     row.name = parts.Text(row, "GameFontHighlightSmall")
-    row.name:SetPoint("LEFT", 28, 0)
+    row.name:SetPoint("LEFT", BADGE + 8, 0)
     row.name:SetWidth(104)
     row.name:SetWordWrap(false)
     row.status = parts.Text(row, "GameFontHighlightSmall")
@@ -240,8 +253,15 @@ local function CreatePlayerRow()
             lines[#lines + 1] = "At " .. T.Name(self.where)
         end
         lines[#lines + 1] = "Mali Guild Games " .. tostring(self.version or "?")
-        if self.version and ns.CompareVersions(self.version, ns.VERSION) < 0 then
+        local compared = self.version and ns.CompareVersions(self.version, ns.VERSION) or 0
+        if compared < 0 then
             lines[#lines + 1] = "Older than yours (" .. ns.VERSION .. "), so they can't join your games until they update."
+        elseif compared > 0 then
+            lines[#lines + 1] = "Newer than yours (" .. ns.VERSION .. "). Update to play with them."
+        end
+        local path = ns.net.Path(self.player)
+        if path and path.guild == false then
+            lines[#lines + 1] = "Your guild messages don't reach them, so they're whispered instead."
         end
         ns.ui.Tip(self, self.player, table.concat(lines, "\n"))
     end)
@@ -352,7 +372,7 @@ local function CreateLobby()
     window.noPlayers:SetText("Guildmates with the addon show up here a few seconds after they log in.")
 
     window.chatRule = style.Divider(window, -300, MARGIN, listWidth)
-    window.chatLabel = ns.ui.Label(window, "Chat", 0, 0, "GameFontNormalSmall")
+    window.chatLabel = ns.ui.Label(window, "Guild Lobby", 0, 0, "GameFontNormalSmall")
     window.chat = parts.ChatLog(window)
     window.chat:Fill(ns.chat.Lines("lobby"))
     window.chatInput = parts.ChatInput(window, function(text) return ns.chat.Send("lobby", text) end)

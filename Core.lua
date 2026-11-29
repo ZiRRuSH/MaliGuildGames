@@ -7,6 +7,11 @@ local VERSION = GetMetadata(addonName, "Version") or "?"
 local LOG_LIMIT = 300
 local HELLO_DELAY = 5
 local HERE_JITTER = 3
+local REFRESH = 300
+local REFRESH_JITTER = 60
+local ASK_AGAIN = 60
+local LONELY_WAIT = 10
+local LONELY_LIMIT = 40
 local PING_TIMEOUT = 10
 local BURST_LIMIT = 15
 local BURST_REPORT_DELAY = 20
@@ -257,36 +262,95 @@ local function ShareStatus()
     end
 end
 
-local function SayHello()
+-- A refresh hello every few minutes lets guildmates who missed the first one find us.
+local function SayHello(refresh)
     if not IsInGuild() or IsTrial() then
         return
     end
-    comm.Send("HELLO", "GUILD", nil, { VERSION, session, ns.MyStatus() })
+    comm.Send("HELLO", "GUILD", nil, { VERSION, session, ns.MyStatus(), refresh and "r" or "" })
 end
 
-comm.On("HELLO", function(sender, channel, protocol, version, token, status)
-    if channel ~= "GUILD" then
+-- For someone our guild messages don't reach, or someone we've only just noticed.
+local function HelloTo(name)
+    if IsTrial() then
         return
     end
+    comm.Send("HELLO", "WHISPER", name, { VERSION, "w" .. session, ns.MyStatus(), "" })
+end
+ns.net.OnWhisperOnly = HelloTo
+
+local refreshing = false
+
+-- Nobody answered our hello. Either nobody else has the addon or our guild
+-- messages aren't getting out, so online guildmates get a whispered hello.
+local function NobodyAnswered()
+    if next(peers) or not IsInGuild() then
+        return
+    end
+    local sent = 0
+    for _, member in pairs(roster) do
+        if member.online and not ns.IsMe(member.name) and sent < LONELY_LIMIT then
+            sent = sent + 1
+            HelloTo(member.name)
+        end
+    end
+end
+
+local function Refresh()
+    SayHello(true)
+    C_Timer.After(REFRESH + math.random() * REFRESH_JITTER, Refresh)
+end
+
+comm.On("HELLO", function(sender, channel, protocol, version, token, status, refresh)
     if token == session then
         LearnMyName(sender)
         return
     end
+    local known = peers[sender] ~= nil
     Seen(sender, protocol, version, status)
-    Log(sender .. " said hello (" .. tostring(version) .. ")")
+    if protocol == comm.PROTOCOL then
+        ns.net.Check(sender)
+    end
+    if refresh == "r" and known then
+        return
+    end
+    Log(sender .. " said hello (" .. tostring(version) .. ") via " .. tostring(channel))
     ns.Notify("HELLO", sender)
     if IsTrial() then
         return
     end
     C_Timer.After(math.random() * HERE_JITTER, function()
-        comm.Send("HERE", "WHISPER", sender, { VERSION, ns.MyStatus() })
+        comm.Send("HERE", "WHISPER", sender, { VERSION, ns.MyStatus(), token })
     end)
 end)
 
-comm.On("HERE", function(sender, _, protocol, version, status)
+comm.On("HERE", function(sender, _, protocol, version, status, token)
     Seen(sender, protocol, version, status)
+    if token == session then
+        ns.net.Confirm(sender)
+    elseif protocol == comm.PROTOCOL then
+        ns.net.Check(sender)
+    end
     Log(sender .. " is here (" .. tostring(version) .. ")")
 end)
+
+-- Anyone we hear from that we haven't met gets a hello back, so they show up in the lobby.
+local asked = {}
+local QUIET = { HELLO = true, HERE = true, PROBE = true, SEEN = true }
+
+function comm.Heard(sender, channel, kind)
+    ns.net.Heard(sender, channel)
+    if kind ~= "TABLE" then
+        Log("Got " .. kind .. " from " .. sender .. " via " .. tostring(channel))
+    end
+    if not peers[sender] and not QUIET[kind] and IsInGuild() then
+        local key = sender:lower()
+        if not asked[key] or GetTime() - asked[key] > ASK_AGAIN then
+            asked[key] = GetTime()
+            HelloTo(sender)
+        end
+    end
+end
 
 comm.On("PING", function(sender, _, _, id)
     Log("Ping from " .. sender)
@@ -437,6 +501,50 @@ local function Status()
         status.paused and " Paused by lockdown." or ""))
 end
 
+local function Ago(at)
+    if not at then
+        return "never"
+    end
+    local seconds = math.floor(GetTime() - at)
+    return seconds < 120 and (seconds .. " s ago") or (math.floor(seconds / 60) .. " min ago")
+end
+
+-- Everything worth a screenshot when games or chat aren't getting through.
+local function Report()
+    local status = comm.Status()
+    local guild = GetGuildInfo and GetGuildInfo("player")
+    Print("Report for " .. tostring(ns.player) .. ": version " .. VERSION .. ", protocol " .. comm.PROTOCOL
+        .. ", guild " .. tostring(guild or (IsInGuild() and "?" or "none")) .. (IsTrial() and ", trial account" or "") .. ".")
+    Print(string.format("Queue: %d waiting%s, allowance %d/%d%s. Logged chat: %s.", status.queued,
+        status.queued > 0 and (", oldest " .. status.oldest .. " s") or "", status.tokens, status.max,
+        status.paused and ", paused" or "", comm.LoggedWorks() and "yes" or "no"))
+    local names = {}
+    for name in pairs(peers) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    if #names == 0 then
+        Print("No guildmates with the addon heard from yet.")
+    end
+    for _, name in ipairs(names) do
+        local peer, path = peers[name], ns.net.Path(name)
+        local route = "guild channel not checked yet"
+        if path and path.guild == true then
+            route = "guild channel works"
+        elseif path and path.guild == false then
+            route = "guild channel fails, whispering"
+        end
+        Print(string.format("  %s %s%s: %s; heard on guild %s, by whisper %s.", name, tostring(peer.version),
+            ns.net.Around(name) and "" or " (offline)", route, Ago(path and path.heardGuild), Ago(path and path.heardWhisper)))
+    end
+    if #comm.errors > 0 then
+        Print("Recent errors:")
+        for _, line in ipairs(comm.errors) do
+            Print("  " .. line)
+        end
+    end
+end
+
 local function ShowLog(args)
     if args == "clear" then
         wipe(db.log)
@@ -494,6 +602,7 @@ local debugCommands = {
     burst = Burst,
     who = Who,
     status = Status,
+    report = Report,
     log = ShowLog,
 }
 
@@ -512,6 +621,7 @@ local function DebugHelp()
     Print("  /mgg debug ping <name>  round trip to one guildmate")
     Print("  /mgg debug burst <n>  send n guild messages through the rate limiter")
     Print("  /mgg debug burst raw <n>  send them all at once, to see the server's limit")
+    Print("  /mgg debug report  everything to share when games or chat aren't getting through")
     Print("  /mgg debug status  connection details")
     Print("  /mgg debug log  toggle the message log in chat (show, clear)")
     Print("  /mgg debug chat  check that logged messages work, for lobby chat")
@@ -572,6 +682,11 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
     elseif event == "PLAYER_ENTERING_WORLD" then
         if arg1 or arg2 then
             C_Timer.After(HELLO_DELAY, SayHello)
+            C_Timer.After(HELLO_DELAY + LONELY_WAIT, NobodyAnswered)
+            if not refreshing then
+                refreshing = true
+                C_Timer.After(REFRESH, Refresh)
+            end
         end
     elseif event == "GUILD_ROSTER_UPDATE" then
         ReadRoster()

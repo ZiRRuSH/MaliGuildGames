@@ -16,6 +16,11 @@ local four = {
     rows = ROWS,
 }
 
+four.rules = {
+    { "The goal", "Line up four of your discs: across, up and down, or diagonally." },
+    { "Playing", "Click a column to drop a disc. It falls to the lowest empty space. Take turns until someone connects four, or the board fills up for a draw." },
+}
+
 local function Index(column, row)
     return (row - 1) * COLUMNS + column
 end

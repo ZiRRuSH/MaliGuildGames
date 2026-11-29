@@ -44,10 +44,26 @@ function parts.Text(parent, object)
     return text
 end
 
+-- Our art is drawn at 64 px and shown much smaller. Trilinear filtering
+-- shrinks it from pre-made smaller copies instead of blending pixels on the
+-- fly, which keeps thin rings and letters crisp at small sizes.
+local trilinear = true
+
+function parts.Art(texture, path)
+    if trilinear then
+        local ok = pcall(texture.SetTexture, texture, path, "CLAMP", "CLAMP", "TRILINEAR")
+        if ok then
+            return
+        end
+        trilinear = false
+    end
+    texture:SetTexture(path)
+end
+
 function parts.Icon(parent, name, size, role)
     local icon = parent:CreateTexture(nil, "ARTWORK")
     icon:SetSize(size, size)
-    icon:SetTexture(style.Icon(name))
+    parts.Art(icon, style.Icon(name))
     icon.role = role or "rest"
     function icon:Paint()
         local color = REST
@@ -101,10 +117,10 @@ function parts.Avatar(parent, size)
     avatar:SetSize(size, size)
     avatar.disc = avatar:CreateTexture(nil, "ARTWORK", nil, 1)
     avatar.disc:SetAllPoints()
-    avatar.disc:SetTexture(style.Icon("disc"))
+    parts.Art(avatar.disc, style.Icon("disc"))
     avatar.badgeRing = avatar:CreateTexture(nil, "ARTWORK", nil, 2)
     avatar.badgeRing:SetAllPoints()
-    avatar.badgeRing:SetTexture(style.MEDIA .. "letters\\token-ring")
+    parts.Art(avatar.badgeRing, style.MEDIA .. "letters\\token-ring")
     avatar.letter = avatar:CreateTexture(nil, "ARTWORK", nil, 3)
     avatar.letter:SetAllPoints()
     avatar.ring = parts.Icon(avatar, "ring", size, "border")
@@ -123,7 +139,7 @@ function parts.Avatar(parent, size)
         self.ring:Hide()
         self.disc:Show()
         self.letter:Show()
-        self.letter:SetTexture(LetterArt(name))
+        parts.Art(self.letter, LetterArt(name))
         if ns.BadgeRings() then
             self.disc:SetVertexColor(TOKEN_DARK[1], TOKEN_DARK[2], TOKEN_DARK[3])
             self.badgeRing:SetVertexColor(r, g, b)
@@ -163,15 +179,15 @@ function parts.TablePicture(parent, size)
     local picture = CreateFrame("Frame", nil, parent)
     picture:SetSize(size, size)
     picture:EnableMouse(true)
-    local topSize = size * 0.44
+    local topSize = math.floor(size * 0.44 + 0.5)
     picture.top = picture:CreateTexture(nil, "BORDER")
     picture.top:SetSize(topSize, topSize)
     picture.top:SetPoint("CENTER")
-    picture.top:SetTexture(style.Icon("disc"))
+    parts.Art(picture.top, style.Icon("disc"))
     picture.rim = parts.Icon(picture, "ring", topSize, "border")
     picture.rim:SetPoint("CENTER")
     picture.game = picture:CreateTexture(nil, "ARTWORK")
-    picture.game:SetSize(topSize * 0.62, topSize * 0.62)
+    picture.game:SetSize(math.floor(topSize * 0.62 + 0.5), math.floor(topSize * 0.62 + 0.5))
     picture.game:SetPoint("CENTER")
     picture.seats = {}
     function picture:Paint()
@@ -191,26 +207,34 @@ function parts.TablePicture(parent, size)
             end
         end
         local lines = { #names > 0 and table.concat(names, " vs ") or "Nobody seated yet" }
+        local rules = ns.TableRulesLabel(t.game, t.rules)
+        if rules then lines[#lines + 1] = rules end
         if open > 0 and picture.canSit then
             lines[#lines + 1] = (open == 1 and "1 seat open" or (open .. " seats open")) .. ", click one to sit."
         end
         local game = ns.games[t.game]
-        ns.ui.Tip(owner, game and game.name or "A game you don't have yet", table.concat(lines, "\n"))
+        ns.ui.Tip(owner, game and ns.GameLabel(t.game, t.mode) or "A game you don't have yet", table.concat(lines, "\n"))
     end
     picture:SetScript("OnEnter", Tip)
     picture:SetScript("OnLeave", function() GameTooltip:Hide() end)
     function picture:SetTable(t, onSeat)
         self.table, self.canSit = t, onSeat ~= nil
         local game = ns.games[t.game]
-        self.game:SetTexture(style.Icon(game and game.icon or "table"))
+        parts.Art(self.game, style.Icon(game and game.icon or "table"))
         local angles = SeatAngles(#t.seats)
-        local seatSize = math.floor(size * 0.32)
+        local seatSize = math.floor(size * (#t.seats > 2 and 0.26 or 0.34) + 0.5)
         for index, seated in ipairs(t.seats) do
             local seat = self.seats[index]
+            if seat and seat.size ~= seatSize then
+                seat:SetSize(seatSize, seatSize)
+                seat.avatar:SetSize(seatSize, seatSize)
+                seat.size = seatSize
+            end
             if not seat then
                 seat = CreateFrame("Button", nil, self)
                 seat:SetSize(seatSize, seatSize)
                 seat.avatar = parts.Avatar(seat, seatSize)
+                seat.size = seatSize
                 seat.avatar:SetPoint("CENTER")
                 seat.plus = parts.Icon(seat, "plus", math.floor(seatSize * 0.6), "border")
                 seat.plus:SetPoint("CENTER")
@@ -219,7 +243,7 @@ function parts.TablePicture(parent, size)
                 self.seats[index] = seat
             end
             local angle = math.rad(angles[index])
-            local radius = size * 0.36
+            local radius = size * (#t.seats > 2 and 0.39 or 0.36)
             seat:ClearAllPoints()
             seat:SetPoint("CENTER", self, "CENTER", radius * math.cos(angle), radius * math.sin(angle))
             seat.avatar:SetPlayer(seated or nil)

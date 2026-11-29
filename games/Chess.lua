@@ -585,6 +585,14 @@ function chess.Load(text)
     return state
 end
 
+chess.rules = {
+    { "The goal", "Checkmate the other king: attack it so it has no way to escape." },
+    { "Moving", "Click a piece to see where it can go, then click a square.\nKing: one square any way. Queen: any distance in a straight line. Rook: straight lines. Bishop: diagonals. Knight: an L shape, jumping over pieces. Pawn: one square forward (two from its starting square), capturing one square diagonally forward." },
+    { "Castling", "Move the king two squares toward a rook, or click the king and then the rook. Neither piece may have moved, and the king can't be in check or pass through or land on an attacked square." },
+    { "En passant and promotion", "A pawn that just moved two squares can be captured by an enemy pawn as if it had moved one. A pawn reaching the far side becomes a queen, rook, bishop or knight." },
+    { "Draws", "Stalemate (no legal move and not in check), the same position three times, fifty moves each with no capture or pawn move, too few pieces to checkmate, or agreement." },
+}
+
 function chess.SeatName(state, seat)
     return chess.SideOf(state, seat) == "w" and "white" or "black"
 end

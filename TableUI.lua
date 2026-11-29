@@ -80,7 +80,7 @@ end
 
 local function CurrentMatch(t)
     local match = ns.match.Current()
-    if match and match.tableId == t.id and not (match.result and not T.IsFull(t)) then
+    if match and match.tableId == t.id and not (match.result and not T.Ready(t)) then
         return match
     end
 end
@@ -102,10 +102,10 @@ local function RefreshTable()
     tableWindow:SetMinHeight(-seatsBottom + 70 + CHAT_MIN + BELOW_CHAT)
     style.SetText(tableWindow.title, T.Name(t))
     if t.practice then
-        tableWindow.subtitle:SetText(ns.games[t.game].name .. "  |cff9d9d9dAgainst the computer, "
+        tableWindow.subtitle:SetText(ns.GameLabel(t.game, t.mode) .. "  |cff9d9d9dAgainst the computer, "
             .. LevelName(t.game, t.level) .. "|r")
     else
-        tableWindow.subtitle:SetText(ns.games[t.game].name .. "  |cff9d9d9d"
+        tableWindow.subtitle:SetText(ns.GameLabel(t.game, t.mode) .. "  |cff9d9d9d"
             .. (t.open and "Open table" or "Private table")
             .. (t.watch and ", watchers welcome" or "") .. "|r")
     end
@@ -134,14 +134,24 @@ local function RefreshTable()
     elseif T.IsFull(t) then
         tableWindow.status:SetText(hosting and "Everyone's seated. Start when you're ready."
             or "Everyone's seated. Waiting for " .. ns.FirstName(t.host) .. " to start.")
+    elseif T.Ready(t) then
+        tableWindow.status:SetText(hosting and "Enough players to start. Start now, or wait for more to sit."
+            or "Waiting for " .. ns.FirstName(t.host) .. " to start. More players can still sit.")
     else
         tableWindow.status:SetText(hosting and "Waiting for players. Invite guildmates from the Players list in the lobby."
             or "Waiting for more players.")
     end
     tableWindow.start:SetShown(hosting and t.state ~= "playing")
-    tableWindow.start:SetEnabled(T.IsFull(t))
+    tableWindow.start:SetEnabled(T.Ready(t))
     tableWindow.start:SetText((t.gameNumber or 0) > 0 and "Rematch" or "Start")
     tableWindow.show:SetShown(match ~= nil and not ns.GameShown())
+    -- After a game the host sees Rematch and Show game together, side by side.
+    tableWindow.show:ClearAllPoints()
+    if tableWindow.start:IsShown() then
+        tableWindow.show:SetPoint("LEFT", tableWindow.start, "RIGHT", 6, 0)
+    else
+        tableWindow.show:SetPoint("BOTTOMLEFT", 14, 14)
+    end
     if hosting then
         tableWindow.leave:SetText("Close table")
     else
@@ -178,7 +188,7 @@ local function CreateTableWindow()
         local row = CreateFrame("Frame", nil, tableWindow)
         row:SetSize(300, SEAT_HEIGHT)
         row:SetPoint("TOPLEFT", 18, SEATS_TOP - (index - 1) * SEAT_HEIGHT)
-        row.avatar = parts.Avatar(row, 22)
+        row.avatar = parts.Avatar(row, 24)
         row.avatar:SetPoint("LEFT", 0, 0)
         row.name = parts.Text(row, "GameFontHighlight")
         row.name:SetPoint("LEFT", 30, 0)
@@ -209,7 +219,7 @@ local function CreateTableWindow()
     tableWindow.start:SetPoint("BOTTOMLEFT", 14, 14)
     style.SetButtonActive(tableWindow.start, true)
     tableWindow.start:SetScript("OnClick", function() T.Start() end)
-    tableWindow.show = parts.Button(tableWindow, "Show game", 100)
+    tableWindow.show = parts.Button(tableWindow, "Show game", 90)
     tableWindow.show:SetPoint("BOTTOMLEFT", 14, 14)
     tableWindow.show:SetScript("OnClick", function() ns.ShowGame() end)
     tableWindow.leave = parts.Button(tableWindow, "Leave seat", 110)
@@ -243,7 +253,8 @@ end
 
 -- New table dialog
 
-local choice = { game = "four", open = true, watch = true, practice = false, level = "normal" }
+local choice = { game = "four", open = true, watch = true, practice = false, level = "normal", modes = {}, rules = {} }
+local NEW_TABLE_HEIGHT, RULES_TOP, RULE_ROW = 290, -224, 32
 
 local function Levels()
     return ns.games[choice.game].botLevels
@@ -264,6 +275,61 @@ local function UpdatePractice()
     newTable.computer:SetShown(choice.practice)
     newTable.computerLabel:SetShown(choice.practice)
     newTable.computer:Update()
+    local hasModes = ns.games[choice.game].modes ~= nil
+    newTable.mode:SetShown(hasModes)
+    newTable.modeLabel:SetShown(hasModes)
+    newTable.mode:Update()
+    local rules = ns.games[choice.game].tableRules or {}
+    for game, panel in pairs(newTable.rulePanels) do
+        panel:SetShown(game == choice.game)
+        if game == choice.game then panel:Refresh() end
+    end
+    newTable:SetHeight(NEW_TABLE_HEIGHT + #rules * RULE_ROW)
+end
+
+-- The table rules a game offers (aim speed, a round limit...), one row each.
+local function RulePanel(parent, gameId)
+    local panel = CreateFrame("Frame", nil, parent)
+    panel:SetPoint("TOPLEFT", 0, RULES_TOP)
+    panel:SetSize(300, 1)
+    panel.rows = {}
+    choice.rules[gameId] = choice.rules[gameId] or ns.TableRules(gameId)
+    local picked = choice.rules[gameId]
+    for index, rule in ipairs(ns.games[gameId].tableRules) do
+        local y = -(index - 1) * RULE_ROW
+        local row
+        if rule.choices then
+            ns.ui.Label(panel, rule.label, 18, y - 6, "GameFontNormalSmall")
+            row = ns.ui.Dropdown(panel, 120, function()
+                    local list = {}
+                    for _, entry in ipairs(rule.choices) do
+                        list[#list + 1] = { label = entry[2], value = entry[1] }
+                    end
+                    return list
+                end,
+                function() return picked[rule.key] end,
+                function(value) picked[rule.key] = value end)
+            row:SetPoint("TOPLEFT", 110, y)
+        else
+            row = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+            row:SetPoint("TOPLEFT", 14, y + 4)
+            row:SetScript("OnClick", function(self) picked[rule.key] = self:GetChecked() and true or false end)
+            style.Check(row)
+            ns.ui.Label(panel, rule.label, 48, y - 5)
+        end
+        row.rule = rule
+        panel.rows[index] = row
+    end
+    function panel:Refresh()
+        for _, row in ipairs(self.rows) do
+            if row.rule.choices then
+                row:Update()
+            else
+                row:SetChecked(picked[row.rule.key])
+            end
+        end
+    end
+    return panel
 end
 
 local function Check(parent, label, y, key)
@@ -290,13 +356,30 @@ local function CreateNewTable()
         end
         return list
     end
-    newTable.game = ns.ui.Dropdown(newTable, 170, entries,
+    newTable.game = ns.ui.Dropdown(newTable, 150, entries,
         function() return choice.game end,
         function(value)
             choice.game = value
             UpdatePractice()
         end)
     newTable.game:SetPoint("TOPLEFT", 18, -70)
+    newTable.modeLabel = ns.ui.Label(newTable, "Mode", 176, -52, "GameFontNormalSmall")
+    newTable.mode = ns.ui.Dropdown(newTable, 106, function()
+            local list = {}
+            for _, entry in ipairs(ns.games[choice.game].modes or {}) do
+                list[#list + 1] = { label = entry[2], value = entry[1] }
+            end
+            return list
+        end,
+        function() return (ns.GameMode(choice.game, choice.modes[choice.game])) end,
+        function(value) choice.modes[choice.game] = value end)
+    newTable.mode:SetPoint("TOPLEFT", 176, -70)
+    newTable.rulePanels = {}
+    for _, game in ipairs(ns.gameOrder) do
+        if ns.games[game].tableRules then
+            newTable.rulePanels[game] = RulePanel(newTable, game)
+        end
+    end
     newTable.open, newTable.openLabel = Check(newTable, "Open to everyone (otherwise invite only)", -104, "open")
     newTable.watch, newTable.watchLabel = Check(newTable, "Allow watchers", -132, "watch")
     newTable.practice, newTable.practiceLabel = Check(newTable, "Practice against the computer", -160, "practice")
@@ -317,9 +400,9 @@ local function CreateNewTable()
     create:SetScript("OnClick", function()
         local made
         if choice.practice then
-            made = T.CreatePractice(choice.game, choice.level)
+            made = T.CreatePractice(choice.game, choice.level, choice.modes[choice.game], choice.rules[choice.game])
         else
-            made = T.Create(choice.game, choice.open, choice.watch)
+            made = T.Create(choice.game, choice.open, choice.watch, choice.modes[choice.game], choice.rules[choice.game])
         end
         if made then
             newTable:Hide()
@@ -356,7 +439,8 @@ local function UpdateInvite()
         invite:Hide()
         return
     end
-    invite.text:SetText(current.from .. " invites you to a game of " .. ns.games[current.game].name .. ".")
+    local t = T.Get(current.id)
+    invite.text:SetText(current.from .. " invites you to a game of " .. ns.GameLabel(current.game, t and t.mode) .. ".")
     invite:Show()
 end
 

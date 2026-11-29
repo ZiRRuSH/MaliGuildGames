@@ -576,10 +576,13 @@ local function ButtonState(button)
         edge, text = DISABLED_EDGE, { 0.4, 0.39, 0.42 }
     elseif button.maliDown then
         fill = { background[1] * 0.6, background[2] * 0.6, background[3] * 0.6, 1 }
-        edge = accent
+        edge = button.maliDanger and { 0.75, 0.3, 0.3, 1 } or accent
+    elseif button.maliHover and button.maliDanger then
+        fill = { 0.26, 0.08, 0.09, 1 }
+        edge, text = { 0.75, 0.3, 0.3, 1 }, { 1, 0.9, 0.88 }
     elseif button.maliHover then
         fill = { highlight[1] * 0.19, highlight[2] * 0.18, highlight[3] * 0.21, 1 }
-        edge = button.maliDanger and { 0.75, 0.3, 0.3, 1 } or highlight
+        edge = highlight
         text = { 1, 0.97, 0.9 }
     elseif active then
         fill = { accent[1] * 0.12, accent[2] * 0.1, accent[3] * 0.1, 0.98 }

@@ -70,19 +70,21 @@ function chat.Send(scope, text)
     if text == "" or not ns.CanMessage() then
         return false
     end
-    local kind, fields = "CHAT", {}
-    if scope == "table" then
-        local id = CurrentTable()
-        if not id then
-            return false
-        end
-        kind, fields = "TCHAT", { id }
-    end
-    comm.Send(kind, "GUILD", nil, fields, function(code)
+    local function Sent(code)
         if code ~= 0 then
             Notice(scope, "Your message didn't go out (" .. comm.ResultName(code) .. ").")
         end
-    end, { logged = true, tail = text, low = true })
+    end
+    local options = { logged = true, tail = text, low = true }
+    if scope == "table" then
+        local t = T.Where(ns.player)
+        if not t then
+            return false
+        end
+        ns.net.ToTable(t, "TCHAT", { t.id, ns.net.NewId() }, Sent, options)
+    else
+        ns.net.ToGuild("CHAT", { ns.net.NewId() }, Sent, options)
+    end
     Say(scope, ns.player, text)
     return true
 end
@@ -91,8 +93,8 @@ local function Join(...)
     return table.concat({ ... }, ":")
 end
 
-comm.On("CHAT", function(sender, channel, _, ...)
-    if channel ~= "GUILD" or Ignored(sender) then
+comm.On("CHAT", function(sender, _, _, messageId, ...)
+    if Ignored(sender) or not ns.net.FirstTime(sender, "c" .. tostring(messageId)) then
         return
     end
     local text = Clean(Join(...))
@@ -101,8 +103,8 @@ comm.On("CHAT", function(sender, channel, _, ...)
     end
 end)
 
-comm.On("TCHAT", function(sender, channel, _, id, ...)
-    if channel ~= "GUILD" or Ignored(sender) or id ~= CurrentTable() then
+comm.On("TCHAT", function(sender, _, _, id, messageId, ...)
+    if Ignored(sender) or id ~= CurrentTable() or not ns.net.FirstTime(sender, "t" .. tostring(messageId)) then
         return
     end
     local text = Clean(Join(...))

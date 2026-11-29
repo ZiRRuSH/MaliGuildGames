@@ -36,7 +36,7 @@ local function PaintPiece(holder, piece, edge)
     local light = piece:lower() == "w"
     local kind = (piece == "B" or piece == "W") and "king" or "man"
     for layer, texture in pairs(holder) do
-        texture:SetTexture(style.MEDIA .. "checkers\\checker-" .. kind .. "-" .. layer)
+        parts.Art(texture, style.MEDIA .. "checkers\\checker-" .. kind .. "-" .. layer)
     end
     local fill = light and LIGHT_FILL or DARK_FILL
     local line = light and LIGHT_LINE or edge
@@ -85,11 +85,11 @@ function checkers.Board(parent)
             cell.dot = cell:CreateTexture(nil, "OVERLAY")
             cell.dot:SetSize(12, 12)
             cell.dot:SetPoint("CENTER")
-            cell.dot:SetTexture(style.Icon("disc"))
+            parts.Art(cell.dot, style.Icon("disc"))
             cell.dot:Hide()
             cell.pick = cell:CreateTexture(nil, "OVERLAY", nil, 1)
             cell.pick:SetAllPoints()
-            cell.pick:SetTexture(style.Icon("ring"))
+            parts.Art(cell.pick, style.Icon("frame-square"))
             cell.pick:Hide()
             cell:SetScript("OnClick", function(self)
                 board:Click(checkers.Square(At(self.column, self.row)))

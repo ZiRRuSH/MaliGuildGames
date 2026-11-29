@@ -64,3 +64,103 @@ function ns.BoardPalette(key)
     edge = Mix(parts.Legible(style.Color("accent")), { 1, 1, 1 }, 0.35)
     return light, dark, edge
 end
+
+-- Table surfaces for the dice games. Most are 256px tiles that repeat under
+-- the dice; "whole" ones are a single 512x256 picture cropped to fit, and
+-- "theme" leaves the plain Flavor panel.
+local surfaces = {
+    { "felt-green", "Tavern felt", { 0.08, 0.2, 0.13 } },
+    { "felt-crimson", "Crimson felt", { 0.24, 0.05, 0.08 } },
+    { "felt-blue", "Royal felt", { 0.06, 0.11, 0.26 } },
+    { "felt-violet", "Arcane felt", { 0.16, 0.09, 0.24 } },
+    { "goblin", "Goblin casino", { 0.83, 0.67, 0.27 }, "gears" },
+    { "oak", "Oak table", { 0.19, 0.11, 0.06 }, "whole" },
+    { "felstone", "Fel-scorched stone", { 0.24, 0.59, 0.16 } },
+    { "sand", "Desert sand", { 0.4, 0.3, 0.17 } },
+    { "ice", "Frozen lake", { 0.59, 0.77, 0.88 } },
+}
+local surfaceByKey = {}
+for _, surface in ipairs(surfaces) do
+    surfaceByKey[surface[1]] = surface
+end
+local TILE, WHOLE_WIDTH, WHOLE_HEIGHT = 256, 512, 256
+
+function ns.SurfaceChoices()
+    local choices = {}
+    for _, surface in ipairs(surfaces) do
+        choices[#choices + 1] = { surface[1], surface[2] }
+    end
+    choices[#choices + 1] = { "theme", "Your theme" }
+    return choices
+end
+
+-- Repeat a tile across a texture. A client that won't wrap gets it stretched.
+local function Tile(texture, path, width, height)
+    if pcall(texture.SetTexture, texture, path, "REPEAT", "REPEAT") then
+        texture:SetTexCoord(0, width / TILE, 0, height / TILE)
+    else
+        texture:SetTexture(path)
+        texture:SetTexCoord(0, 1, 0, 1)
+    end
+end
+
+-- A tray the dice sit on; tray:Apply(key) switches surfaces.
+function ns.SurfaceTray(parent, width, height)
+    local style, parts = ns.style, ns.parts
+    local media = style.MEDIA .. "surfaces\\"
+    local tray = CreateFrame("Frame", nil, parent)
+    tray:SetSize(width, height)
+    style.Panel(tray, 0.5)
+    tray.surface = tray:CreateTexture(nil, "BACKGROUND", nil, -7)
+    tray.surface:SetAllPoints()
+    tray.shade = tray:CreateTexture(nil, "BACKGROUND", nil, 0)
+    tray.shade:SetAllPoints()
+    parts.Art(tray.shade, media .. "shade")
+    tray.edges = {}
+    for i, points in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" },
+        { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+        local edge = tray:CreateTexture(nil, "BORDER", nil, 7)
+        edge:SetPoint(points[1])
+        edge:SetPoint(points[2])
+        if i <= 2 then edge:SetHeight(2) else edge:SetWidth(2) end
+        tray.edges[i] = edge
+    end
+    tray.gears = {}
+    for i, corner in ipairs({ { "TOPLEFT", 6, -6 }, { "TOPRIGHT", -6, -6 }, { "BOTTOMLEFT", 6, 6 }, { "BOTTOMRIGHT", -6, 6 } }) do
+        local gear = tray:CreateTexture(nil, "BORDER", nil, 6)
+        gear:SetSize(22, 22)
+        gear:SetPoint(corner[1], corner[2], corner[3])
+        parts.Art(gear, media .. "gear")
+        tray.gears[i] = gear
+    end
+
+    function tray:Apply(key)
+        local surface = surfaceByKey[key]
+        if not surface and key ~= "theme" then
+            surface = surfaces[1]
+            key = surface[1]
+        end
+        if key == self.key and surface then
+            return
+        end
+        self.key = key
+        local textured = surface ~= nil
+        self.surface:SetShown(textured)
+        self.shade:SetShown(textured)
+        for _, gear in ipairs(self.gears) do
+            gear:SetShown(textured and surface[4] == "gears")
+        end
+        for _, edge in ipairs(self.edges) do
+            edge:SetShown(textured)
+            if textured then edge:SetColorTexture(surface[3][1], surface[3][2], surface[3][3], 1) end
+        end
+        if textured and surface[4] == "whole" then
+            parts.Art(self.surface, media .. key)
+            self.surface:SetTexCoord(0, self:GetWidth() / WHOLE_WIDTH, 0, self:GetHeight() / WHOLE_HEIGHT)
+        elseif textured then
+            Tile(self.surface, media .. key, self:GetWidth(), self:GetHeight())
+        end
+    end
+
+    return tray
+end

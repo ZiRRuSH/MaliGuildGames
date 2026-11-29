@@ -1,0 +1,6 @@
+package-as: MaliGuildGames
+
+ignore:
+    - art
+    - tests
+    - .gitignore

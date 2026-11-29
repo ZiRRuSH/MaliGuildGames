@@ -87,6 +87,8 @@ function T.Supported(t)
         return false, "missing"
     elseif (t.version or info.version) ~= info.version then
         return false, (t.version or 0) > info.version and "older" or "newer"
+    elseif not ns.KnowsMode(t.game, t.mode) then
+        return false, "missing"
     end
     return true
 end
@@ -106,6 +108,20 @@ end
 
 function T.IsFull(t)
     return EmptySeat(t) == nil
+end
+
+function T.Seated(t)
+    local count = 0
+    for _, seated in ipairs(t.seats) do
+        if seated then count = count + 1 end
+    end
+    return count
+end
+
+-- Most games need every seat filled; some can start with a few and leave the rest empty.
+function T.Ready(t)
+    local info = ns.games[t.game]
+    return T.Seated(t) >= (info and info.minSeats or #t.seats)
 end
 
 -- Returns the table someone is at, and whether they sit or watch.
@@ -158,13 +174,13 @@ local function Fields(t)
     end
     local flags = (t.open and "o" or "p") .. (t.watch and "w" or "")
     return { t.id, t.game, flags, t.state, t.watcherCount, table.concat(seats, ","), t.gameNumber or 0,
-        ns.games[t.game].version }
+        ns.games[t.game].version, t.mode or "", t.rules or "" }
 end
 
 local function SendSnapshot(name)
     local t = T.Mine()
     if t and not t.practice then
-        comm.Send("TABLE", "WHISPER", name, Fields(t))
+        ns.net.ToPlayer(name, "TABLE", Fields(t))
     end
 end
 
@@ -178,7 +194,7 @@ local function Announce()
         announceAt = GetTime() + ANNOUNCE_GAP
         local t = T.Mine()
         if t and not t.practice then
-            comm.Send("TABLE", "GUILD", nil, Fields(t))
+            ns.net.ToGuild("TABLE", Fields(t))
         end
     end)
 end
@@ -201,6 +217,7 @@ local function Persist()
     ns.charDB.hosted = {
         id = t.id, host = t.host, game = t.game, open = t.open, watch = t.watch, state = t.state,
         seats = seats, gameNumber = t.gameNumber, savedAt = time(), practice = t.practice, level = t.level,
+        mode = t.mode, rules = t.rules,
         match = ns.match and ns.match.Saved(),
     }
 end
@@ -224,7 +241,7 @@ local function AtTable()
     return t ~= nil
 end
 
-function T.Create(game, open, allowWatchers)
+function T.Create(game, open, allowWatchers, mode, rules)
     local info = ns.games[game]
     if not info or not ns.CanMessage() then
         return false
@@ -242,7 +259,8 @@ function T.Create(game, open, allowWatchers)
     tables[id] = {
         id = id, host = ns.player, game = game, open = open and true or false,
         watch = allowWatchers and true or false, state = "open", seats = seats,
-        watchers = {}, watcherCount = 0,
+        watchers = {}, watcherCount = 0, mode = ns.GameMode(game, mode),
+        rules = ns.EncodeTableRules(game, rules),
     }
     mine = id
     Refresh(tables[id])
@@ -251,9 +269,9 @@ function T.Create(game, open, allowWatchers)
 end
 
 -- A practice table never leaves your client: Jester takes the other seat.
-function T.CreatePractice(game, level)
+function T.CreatePractice(game, level, mode, rules)
     local info = ns.games[game]
-    if not info or not info.Bot or info.seats ~= 2 or not ns.player then
+    if not info or not info.Bot or (info.seats ~= 2 and (info.minSeats or 99) > 2) or not ns.player then
         return false
     end
     if AtTable() then
@@ -265,6 +283,7 @@ function T.CreatePractice(game, level)
     tables[id] = {
         id = id, host = ns.player, game = game, open = false, watch = false, state = "full",
         seats = { ns.player, T.BOT }, watchers = {}, watcherCount = 0, practice = true, level = level,
+        mode = ns.GameMode(game, mode), rules = ns.EncodeTableRules(game, rules),
     }
     mine = id
     Refresh(tables[id])
@@ -279,7 +298,7 @@ local function Close()
         return
     end
     if not t.practice then
-        comm.Send("CLOSE", "GUILD", nil, { t.id })
+        ns.net.ToGuild("CLOSE", { t.id })
     end
     tables[t.id] = nil
     mine = nil
@@ -328,7 +347,7 @@ function T.Sit(id, seat, viaInvite)
     end
     local game = ns.games[(t and t.game) or (viaInvite and viaInvite.game)]
     left[id] = nil
-    comm.Send("SIT", "WHISPER", host, { id, seat or 0, game and game.version or 0 })
+    ns.net.ToPlayer(host, "SIT", { id, seat or 0, game and game.version or 0 })
     Expect(id, "sit")
     return true
 end
@@ -349,7 +368,7 @@ function T.Watch(id)
         ns.Print("Leave your current table first.")
         return false
     end
-    comm.Send("WATCH", "WHISPER", t.host, { id, ns.games[t.game].version })
+    ns.net.ToPlayer(t.host, "WATCH", { id, ns.games[t.game].version })
     Expect(id, "watch")
     return true
 end
@@ -367,11 +386,11 @@ function T.Leave()
         ns.match.Resign()
     end
     if role == "seat" then
-        comm.Send("STAND", "WHISPER", t.host, { t.id })
+        ns.net.ToPlayer(t.host, "STAND", { t.id })
         t.seats[T.SeatOf(t, ns.player)] = false
         left[t.id] = true
     else
-        comm.Send("UNWATCH", "WHISPER", t.host, { t.id })
+        ns.net.ToPlayer(t.host, "UNWATCH", { t.id })
         watching = nil
     end
     Changed()
@@ -389,13 +408,14 @@ function T.Invite(name)
         return false
     end
     invited[name:lower()] = GetTime() + INVITE_TIME + 10
-    comm.Send("TINV", "WHISPER", name, { t.id, t.game, ns.games[t.game].version })
+    ns.net.ToPlayer(name, "TINV", { t.id, t.game, ns.games[t.game].version })
     ns.Print("Invited " .. name .. ".")
     return true
 end
 
 local function Announced()
-    ns.Print(incoming.from .. " invites you to a game of " .. ns.games[incoming.game].name .. ".")
+    local t = T.Get(incoming.id)
+    ns.Print(incoming.from .. " invites you to a game of " .. ns.GameLabel(incoming.game, t and t.mode) .. ".")
     ns.Notify("INVITE")
 end
 
@@ -417,7 +437,7 @@ function T.DeclineInvite()
     if not incoming then
         return
     end
-    comm.Send("TDEC", "WHISPER", incoming.from, { incoming.id })
+    ns.net.ToPlayer(incoming.from, "TDEC", { incoming.id })
     incoming = nil
     Changed()
 end
@@ -425,7 +445,7 @@ end
 -- Seats take turns going first, one game to the next.
 function T.Start()
     local t = T.Mine()
-    if not t or t.state == "playing" or not T.IsFull(t) then
+    if not t or t.state == "playing" or not T.Ready(t) then
         return false
     end
     t.gameNumber = (t.gameNumber or 0) + 1
@@ -433,9 +453,19 @@ function T.Start()
     t.state = "playing"
     ns.match.Begin(t, t.gameNumber, first)
     for _, seated in ipairs(t.seats) do
-        if not ns.IsMe(seated) and not T.IsBot(seated) then
-            comm.Send("START", "WHISPER", seated, { t.id, t.gameNumber, first })
+        if seated and not ns.IsMe(seated) and not T.IsBot(seated) then
+            ns.net.ToPlayer(seated, "START", { t.id, t.gameNumber, first })
         end
+    end
+    -- With seats left empty, guests could disagree on who's playing; the host's copy settles it.
+    if not T.IsFull(t) then
+        C_Timer.After(1, function()
+            for _, seated in ipairs(t.seats) do
+                if seated and not ns.IsMe(seated) and not T.IsBot(seated) and T.Mine() == t then
+                    ns.match.SendState(seated)
+                end
+            end
+        end)
     end
     Refresh(t)
     ns.Notify("START", t)
@@ -461,7 +491,7 @@ end)
 -- Host side
 
 local function Deny(name, id, reason)
-    comm.Send("DENY", "WHISPER", name, { id, reason })
+    ns.net.ToPlayer(name, "DENY", { id, reason })
     if reason == "version" then
         local peer = ns.peers[name]
         ns.Print(name .. " couldn't join: their Mali Guild Games is a different version"
@@ -473,9 +503,9 @@ local function Unseat(t, name)
     local index = T.SeatOf(t, name)
     if index then
         t.seats[index] = false
-        if t.state == "playing" then
+        -- In some games the others play on without them.
+        if t.state == "playing" and ns.match.PlayerLeft(index) then
             t.state = "open"
-            ns.match.PlayerLeft(index)
         end
         return true
     end
@@ -538,7 +568,7 @@ comm.On("WATCH", function(sender, _, _, id, version)
     end
     t.watchers[sender:lower()] = sender
     Refresh(t)
-    comm.Send("WATCHOK", "WHISPER", sender, { id })
+    ns.net.ToPlayer(sender, "WATCHOK", { id })
     SendSnapshot(sender)
 end)
 
@@ -581,7 +611,7 @@ local function Seats(text, count)
     return seats
 end
 
-comm.On("TABLE", function(sender, _, _, id, game, flags, state, count, seats, gameNumber, version)
+comm.On("TABLE", function(sender, _, _, id, game, flags, state, count, seats, gameNumber, version, mode, rules)
     if not id or not game or game == "" or id == mine then
         return
     end
@@ -601,11 +631,12 @@ comm.On("TABLE", function(sender, _, _, id, game, flags, state, count, seats, ga
         seats = Seats(seats, seatCount), watchers = {},
         gameNumber = tonumber(gameNumber) or 0, seenAt = GetTime(),
         version = tonumber(version) or 1, gameName = info and info.name or game,
+        mode = mode ~= "" and mode or nil, rules = rules or "",
     }
     local seated = T.SeatOf(tables[id], ns.player)
     -- If the host still seats us after we left, the stand-up was lost; send it again.
     if seated and left[id] and not (pending and pending.id == id) then
-        comm.Send("STAND", "WHISPER", sender, { id })
+        ns.net.ToPlayer(sender, "STAND", { id })
         tables[id].seats[seated] = false
         Changed()
         return
@@ -676,13 +707,13 @@ comm.On("TINV", function(sender, _, _, id, game, version)
     end
     local info = ns.games[game]
     if not info or (tonumber(version) or 1) ~= info.version then
-        comm.Send("TDEC", "WHISPER", sender, { id, "version" })
+        ns.net.ToPlayer(sender, "TDEC", { id, "version" })
         return
     end
     -- Solo practice doesn't make anyone busy: accepting closes the practice table.
     local here, role = T.Where(ns.player)
     if incoming or (here and role == "seat" and not here.practice) then
-        comm.Send("TBUSY", "WHISPER", sender, { id })
+        ns.net.ToPlayer(sender, "TBUSY", { id })
         return
     end
     incoming = {
@@ -776,7 +807,7 @@ ns.Listen("LOGIN", function()
     local t = {
         id = saved.id, host = saved.host, game = saved.game, open = saved.open, watch = saved.watch,
         state = saved.state, seats = seats, watchers = {}, watcherCount = 0, gameNumber = saved.gameNumber,
-        practice = saved.practice, level = saved.level,
+        practice = saved.practice, level = saved.level, mode = saved.mode, rules = saved.rules,
     }
     tables[t.id] = t
     mine = t.id

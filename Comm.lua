@@ -4,7 +4,7 @@ local comm = {}
 ns.comm = comm
 
 comm.PREFIX = "MaliGG"
-comm.PROTOCOL = 1
+comm.PROTOCOL = 2
 
 -- Mirrors the server's documented per-prefix bucket so we never trip it.
 local BUCKET_MAX = 10
@@ -242,6 +242,7 @@ function comm.Status()
         tokens = math.floor(tokens),
         max = BUCKET_MAX,
         queued = #queue,
+        oldest = queue[1] and math.floor(GetTime() - queue[1].queuedAt) or 0,
         paused = GetTime() < pausedUntil,
         registered = comm.registered,
     }
@@ -285,11 +286,34 @@ listener:SetScript("OnEvent", function(_, _, prefix, text, channel, sender)
         comm.Log("Ignored " .. kind .. " from " .. sender .. " (protocol " .. protocol .. ")")
         return
     end
+    if comm.Heard then
+        comm.Heard(sender, channel, kind)
+    end
     local handler = handlers[kind]
     if handler then
-        handler(sender, channel, protocol, select(3, unpack(parts)))
+        local ok, err = pcall(handler, sender, channel, protocol, select(3, unpack(parts)))
+        if not ok then
+            comm.Failed(kind, sender, err)
+        end
     end
 end)
+
+-- A message that trips an error is logged and reported once, and the next one still gets through.
+comm.errors = {}
+
+function comm.Failed(kind, sender, err)
+    local line = kind .. " from " .. sender .. ": " .. tostring(err)
+    table.insert(comm.errors, 1, line)
+    comm.errors[6] = nil
+    comm.Log("Error handling " .. line)
+    if not comm.reported then
+        comm.reported = true
+        if ns.Print then
+            ns.Print("Something went wrong handling a message. /mgg debug report has the details.")
+        end
+    end
+    geterrorhandler()(err)
+end
 
 do
     local ok, result = pcall(C_ChatInfo.RegisterAddonMessagePrefix, comm.PREFIX)

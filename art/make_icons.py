@@ -247,6 +247,49 @@ def _(d):
     stroke(d, arc_points(128, 128, 98, 0, 360, 64), closed=True)
     stroke(d, [(80, 154), (72, 98), (104, 124), (128, 82), (152, 124), (184, 98), (176, 154)], closed=True, width=16)
 
+@icon("game-greedle")
+def _(d):
+    # A die showing three.
+    rounded_rect(d, 48, 48, 208, 208, 30)
+    for x, y in ((92, 92), (128, 128), (164, 164)):
+        fill_circle(d, x, y, 15)
+
+
+@icon("game-darts")
+def _(d):
+    # A dartboard with a dart stuck just off the bull.
+    stroke(d, arc_points(116, 140, 92, 0, 360, 64), closed=True)
+    stroke(d, arc_points(116, 140, 48, 0, 360, 48), closed=True, width=16)
+    fill_circle(d, 116, 140, 13)
+    stroke(d, [(126, 130), (204, 52)], width=16)
+    d.polygon([P(204, 52), P(236, 44), P(214, 70)], fill=255)
+    d.polygon([P(204, 52), P(212, 20), P(186, 42)], fill=255)
+
+
+@icon("help")
+def _(d):
+    stroke(d, arc_points(128, 104, 46, 200, 360, 20) + arc_points(128, 104, 46, 0, 80, 10)
+           + [(136, 160)], width=24)
+    fill_circle(d, 136, 206, 16)
+
+@icon("frame-square")
+def _(d):
+    # A selection border that sits just inside a board square.
+    stroke(d, [(14, 14), (242, 14), (242, 242), (14, 242)], closed=True, width=18)
+
+
+@icon("frame-corners")
+def _(d):
+    # Corner marks for a square that can be captured.
+    for x, y, dx, dy in ((0, 0, 1, 1), (256, 0, -1, 1), (0, 256, 1, -1), (256, 256, -1, -1)):
+        d.polygon([P(x, y), P(x + 72 * dx, y), P(x, y + 72 * dy)], fill=255)
+
+
+@icon("frame-die")
+def _(d):
+    # Hugs a die from the dice sets, which are rounded squares.
+    rounded_rect(d, 12, 12, 244, 244, 50)
+
 def main(out):
     os.makedirs(out, exist_ok=True)
     preview = Image.new("RGBA", (len(ICONS) * 72 + 8, 80), (14, 14, 18, 255))

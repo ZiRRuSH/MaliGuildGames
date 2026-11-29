@@ -188,6 +188,14 @@ local function Fresh(blackSeat)
     }
 end
 
+checkers.rules = {
+    { "The goal", "Take all of the other side's pieces, or leave them with no moves." },
+    { "Moving", "Pieces move one square diagonally forward, on the dark squares. Click a piece, then where it goes. Dark moves first." },
+    { "Jumping", "Jump an enemy piece by hopping over it to the empty square beyond, which captures it. Jumps are required, and if your piece can keep jumping, it must. Click each landing in turn, or just the last one." },
+    { "Kings", "A piece that reaches the far row is crowned. Kings move and jump forward and backward. Being crowned ends your turn." },
+    { "Draws", "The same position three times, forty moves each with no jump and no plain piece moved, or agreement." },
+}
+
 function checkers.SeatOf(state, side)
     return side == "b" and state.blackSeat or 3 - state.blackSeat
 end
