@@ -2,7 +2,7 @@
 ## Title: Mali Guild Games
 ## Notes: Turn-based games with your guildmates, in a lobby with tables.
 ## Author: Mali
-## Version: 0.1.2
+## Version: 0.4.1
 ## IconTexture: Interface\AddOns\MaliGuildGames\media\icon
 ## AddonCompartmentFunc: MaliGuildGames_OnCompartmentClick
 ## SavedVariables: MaliGuildGamesDB
@@ -25,10 +25,18 @@ games\Greedle.lua
 games\GreedleBot.lua
 games\Darts.lua
 games\DartsBot.lua
+games\Kablammo.lua
+games\KablammoBot.lua
+games\Holdem.lua
+games\HoldemCoach.lua
+games\HoldemBot.lua
 Tables.lua
 Match.lua
+games\HoldemNet.lua
 Chat.lua
+Voices.lua
 Sounds.lua
+Notices.lua
 Parts.lua
 games\Boards.lua
 games\FourInARowBoard.lua
@@ -36,6 +44,10 @@ games\ChessBoard.lua
 games\CheckersBoard.lua
 games\GreedleBoard.lua
 games\DartsBoard.lua
+games\KablammoBoard.lua
+games\Glyphs.lua
+games\Cards.lua
+games\HoldemBoard.lua
 LobbyUI.lua
 TableUI.lua
 GameUI.lua

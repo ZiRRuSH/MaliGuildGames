@@ -14,6 +14,7 @@ local MAX_WAIT = 120
 local QUEUE_LIMIT = 60
 local CHAT_LIMIT = 8
 local MAX_LENGTH = 255
+comm.MAX_LENGTH = MAX_LENGTH
 
 local SUCCESS, GENERAL_ERROR = 0, 9
 local THROTTLED = { [3] = true, [8] = true }

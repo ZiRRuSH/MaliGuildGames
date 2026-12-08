@@ -8,8 +8,9 @@ local CANDIDATES = {
     turn = { "MAP_PING", "TELL_MESSAGE" },
     win = { "UI_EPICLOOT_TOAST", "LEVELUPSOUND", "READY_CHECK" },
     lose = { "IG_QUEST_FAILED", "IG_QUEST_LOG_ABANDON_QUEST" },
+    notice = { "TELL_MESSAGE", "U_CHAT_SCROLL_BUTTON" },
 }
-local ORDER = { "drop", "move", "turn", "win", "lose" }
+local ORDER = { "drop", "move", "turn", "win", "lose", "notice" }
 
 local function Find(moment)
     for _, name in ipairs(CANDIDATES[moment] or {}) do
@@ -29,6 +30,36 @@ function ns.GameSound(moment)
         return
     end
     local id = Find(moment)
+    if id then
+        pcall(PlaySound, id, "SFX")
+    end
+end
+
+-- Character voices: a line from an emote in a race's own voice, heard only by
+-- you. sex is 0 for male and 1 for female, as the game's tables have it.
+function ns.VoiceKit(emote, race, sex)
+    local kits = ns.voiceKits and ns.voiceKits[emote]
+    local pair = kits and race and kits[race]
+    return pair and pair[(sex or 0) + 1] or nil
+end
+
+function ns.MyVoice()
+    if not UnitRace or not UnitSex then return end
+    local _, _, race = UnitRace("player")
+    local sex = UnitSex("player")
+    if ns.IsSecret(race) or ns.IsSecret(sex) or not race then return end
+    return race, sex == 3 and 1 or 0
+end
+
+function ns.PlayVoice(emote, race, sex)
+    local kit = ns.VoiceKit(emote, race, sex)
+    if not kit or not ns.SoundsOn() or not PlaySound then return false end
+    return pcall(PlaySound, kit, "SFX") and true or false
+end
+
+-- Lobby notices have their own switch, so they don't follow game sounds.
+function ns.NoticeSound()
+    local id = PlaySound and Find("notice")
     if id then
         pcall(PlaySound, id, "SFX")
     end

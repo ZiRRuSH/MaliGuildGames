@@ -30,8 +30,11 @@ local function Ignored(name)
         return false
     end
     local ok, ignored = pcall(C_FriendList.IsIgnored, name)
-    return ok and ignored or false
+    if not ok or ns.IsSecret(ignored) then return false end
+    return ignored and true or false
 end
+
+chat.Ignored = Ignored
 
 local function ColorName(name)
     local r, g, b = ns.ClassColor(name)
@@ -100,6 +103,7 @@ comm.On("CHAT", function(sender, _, _, messageId, ...)
     local text = Clean(Join(...))
     if text ~= "" then
         Say("lobby", sender, text)
+        ns.Notify("LOBBYCHAT", sender, ColorName(sender) .. ": " .. text)
     end
 end)
 

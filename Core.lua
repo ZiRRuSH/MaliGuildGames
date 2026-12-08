@@ -3,6 +3,8 @@ local comm = ns.comm
 
 local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 local VERSION = GetMetadata(addonName, "Version") or "?"
+local BUILD = GetMetadata(addonName, "X-Build")
+local SHOWN = (BUILD and BUILD ~= VERSION) and (VERSION .. " (build " .. BUILD .. ")") or VERSION
 
 local LOG_LIMIT = 300
 local HELLO_DELAY = 5
@@ -94,8 +96,20 @@ end
 local session = string.format("%06x", math.random(0, 0xffffff))
 ns.session = session
 
+-- Some answers from the game are "secret" while it's busy (in combat, say):
+-- even testing them as true or false is an error, so check before using them.
+function ns.IsSecret(value)
+    return issecretvalue ~= nil and issecretvalue(value) and true or false
+end
+
+local lastStatus = "here"
+
 function ns.MyStatus()
-    return (UnitIsAFK and UnitIsAFK("player")) and "away" or "here"
+    if not UnitIsAFK then return "here" end
+    local away = UnitIsAFK("player")
+    if ns.IsSecret(away) then return lastStatus end
+    lastStatus = away and "away" or "here"
+    return lastStatus
 end
 
 local function IsTrial()
@@ -121,9 +135,7 @@ end
 
 local myGuid
 
-local function IsSecret(value)
-    return issecretvalue ~= nil and issecretvalue(value)
-end
+local IsSecret = ns.IsSecret
 
 ns.RequestRoster = RequestRoster
 
@@ -132,7 +144,10 @@ local function ReadRoster()
     local total = GetNumGuildMembers()
     for i = 1, total do
         local name, _, _, _, _, _, _, _, online, _, class, _, _, _, _, _, guid = GetGuildRosterInfo(i)
-        if name and guid and myGuid and not IsSecret(guid) and guid == myGuid then
+        if IsSecret(name) then name = nil end
+        if IsSecret(online) then online = true end
+        if IsSecret(class) then class = nil end
+        if not IsSecret(guid) and name and guid and myGuid and guid == myGuid then
             LearnMyName(name)
         end
         if name then
@@ -494,7 +509,7 @@ end
 local function Status()
     local status = comm.Status()
     local inInstance = IsInInstance()
-    Print("Version " .. VERSION .. ", protocol " .. comm.PROTOCOL .. ". You are " .. tostring(ns.player) .. ".")
+    Print("Version " .. SHOWN .. ", protocol " .. comm.PROTOCOL .. ". You are " .. tostring(ns.player) .. ".")
     Print("Guild: " .. (IsInGuild() and "yes" or "no") .. ". Trial or veteran account: " .. (IsTrial() and "yes" or "no") .. ".")
     Print("Prefix registered: " .. (status.registered and "yes" or "no") .. ". In an instance: " .. (inInstance and "yes" or "no") .. ".")
     Print(string.format("Guild message allowance: %d/%d. Queued: %d.%s", status.tokens, status.max, status.queued,
@@ -513,7 +528,7 @@ end
 local function Report()
     local status = comm.Status()
     local guild = GetGuildInfo and GetGuildInfo("player")
-    Print("Report for " .. tostring(ns.player) .. ": version " .. VERSION .. ", protocol " .. comm.PROTOCOL
+    Print("Report for " .. tostring(ns.player) .. ": version " .. SHOWN .. ", protocol " .. comm.PROTOCOL
         .. ", guild " .. tostring(guild or (IsInGuild() and "?" or "none")) .. (IsTrial() and ", trial account" or "") .. ".")
     Print(string.format("Queue: %d waiting%s, allowance %d/%d%s. Logged chat: %s.", status.queued,
         status.queued > 0 and (", oldest " .. status.oldest .. " s") or "", status.tokens, status.max,
@@ -611,6 +626,7 @@ ns.debugCommands = debugCommands
 local function Help()
     Print("/mgg  open the lobby")
     Print("/mgg flavor  theme, colors, text size and sounds")
+    Print("/mgg reset  put every window back to its first size and place")
     Print("/mgg debug  testing tools")
 end
 
@@ -642,6 +658,12 @@ SlashCmdList.MALIGUILDGAMES = function(message)
         if ns.ToggleLobby then ns.ToggleLobby() end
     elseif command == "flavor" then
         if ns.ToggleFlavor then ns.ToggleFlavor() end
+    elseif command == "reset" then
+        if ns.charDB then
+            ns.charDB.sizes, ns.charDB.gamePoints = nil, nil
+            ns.charDB.lobbyPoint, ns.charDB.tablePoint = nil, nil
+        end
+        Print("Every window will be back to its first size and place after a /reload.")
     elseif command == "debug" then
         local sub, rest = Split(args)
         local handler = debugCommands[sub]

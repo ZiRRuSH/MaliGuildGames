@@ -187,16 +187,6 @@ def _(d):
     rounded_rect(d, 60, 116, 196, 212, 16)
     stroke(d, [(88, 116)] + arc_points(128, 92, 40, 180, 360) + [(168, 116)])
 
-@icon("door")
-def _(d):
-    stroke(d, [(132, 52), (60, 52), (60, 204), (132, 204)])
-    stroke(d, [(104, 128), (204, 128)])
-    stroke(d, [(168, 92), (204, 128), (168, 164)])
-
-@icon("moon")
-def _(d):
-    stroke(d, arc_points(128, 128, 80, 60, 300, 40) + arc_points(166, 128, 62, 250, 110, 40), closed=True)
-
 @icon("chat")
 def _(d):
     stroke(d, [(92, 172), (72, 212), (128, 172)] + arc_points(180, 120, 52, 90, -90, 20)
@@ -264,6 +254,66 @@ def _(d):
     stroke(d, [(126, 130), (204, 52)], width=16)
     d.polygon([P(204, 52), P(236, 44), P(214, 70)], fill=255)
     d.polygon([P(204, 52), P(212, 20), P(186, 42)], fill=255)
+
+
+@icon("game-kablammo")
+def _(d):
+    # A round bomb with a lit fuse over a target grid.
+    for i in range(1, 4):
+        stroke(d, [(40 + i * 44, 40), (40 + i * 44, 216)], width=8)
+        stroke(d, [(40, 40 + i * 44), (216, 40 + i * 44)], width=8)
+    fill_circle(d, 128, 140, 62)
+    d.polygon([P(150, 62), P(178, 62), P(178, 88), P(150, 88)], fill=255)
+    stroke(d, [(164, 64), (196, 30)], width=12)
+    fill_circle(d, 202, 24, 12)
+
+
+@icon("game-holdem")
+def _(d):
+    # Two cards fanned in the hand, a spade on the front one.
+    def card(cx, cy, angle):
+        a = math.radians(angle)
+        corners = []
+        for x, y in ((-52, -76), (52, -76), (52, 76), (-52, 76)):
+            corners.append((cx + x * math.cos(a) - y * math.sin(a), cy + x * math.sin(a) + y * math.cos(a)))
+        return corners
+    back = card(94, 122, -14)
+    stroke(d, back, closed=True, width=16)
+    front = card(158, 138, 10)
+    d.polygon([P(*p) for p in front], fill=0)
+    stroke(d, front, closed=True, width=16)
+    a = math.radians(10)
+
+    def at(x, y):
+        x, y = x * 1.25, y * 1.25
+        return P(158 + x * math.cos(a) - y * math.sin(a), 138 + x * math.sin(a) + y * math.cos(a))
+    heart = [(0, -30), (26, -2), (22, 14), (8, 16), (0, 8), (-8, 16), (-22, 14), (-26, -2)]
+    d.polygon([at(x, y) for x, y in heart], fill=255)
+    for side in (-1, 1):
+        cx, cy = 13 * side, 4
+        r = 15
+        d.ellipse([at(cx - r, cy - r)[0], at(cx - r, cy - r)[1], at(cx + r, cy + r)[0], at(cx + r, cy + r)[1]], fill=255)
+    d.polygon([at(0, 6), at(10, 28), at(-10, 28)], fill=255)
+
+
+def star_points(cx=128, cy=134, outer=100, inner=42):
+    pts = []
+    for i in range(10):
+        r = outer if i % 2 == 0 else inner
+        a = math.radians(-90 + i * 36)
+        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return pts
+
+
+@icon("star")
+def _(d):
+    stroke(d, star_points(), closed=True, width=16)
+
+
+@icon("star-filled")
+def _(d):
+    d.polygon([P(*p) for p in star_points()], fill=255)
+    stroke(d, star_points(), closed=True, width=16)
 
 
 @icon("help")

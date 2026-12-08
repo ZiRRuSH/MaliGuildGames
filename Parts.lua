@@ -530,20 +530,36 @@ local function Clamp(value, low, high)
     return math.max(low, math.min(high, value))
 end
 
+-- How much of the screen a window can use, in its own units, less a margin.
+local function ScreenRoom(window)
+    local scale, screen = window:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    if not scale or scale <= 0 or not screen then return end
+    return UIParent:GetWidth() * screen / scale - 20, UIParent:GetHeight() * screen / scale - 20
+end
+
+local resizables = {}
+
 -- Adds a corner grip; onResize(final) runs while dragging and once on release.
+-- A window never grows past the screen, so its grip always stays in reach.
 function parts.Resizable(window, key, bounds, onResize)
     window:SetResizable(true)
     window.bounds = { bounds[1], bounds[2], bounds[3], bounds[4] }
     function window:ApplyBounds()
         local b = self.bounds
+        local maxWidth, maxHeight = b[3], b[4]
+        local roomWidth, roomHeight = ScreenRoom(self)
+        if roomWidth then
+            maxWidth = math.max(b[1], math.min(maxWidth, roomWidth))
+            maxHeight = math.max(b[2], math.min(maxHeight, roomHeight))
+        end
         if self.SetResizeBounds then
-            self:SetResizeBounds(b[1], b[2], b[3], b[4])
+            self:SetResizeBounds(b[1], b[2], maxWidth, maxHeight)
         else
             if self.SetMinResize then self:SetMinResize(b[1], b[2]) end
-            if self.SetMaxResize then self:SetMaxResize(b[3], b[4]) end
+            if self.SetMaxResize then self:SetMaxResize(maxWidth, maxHeight) end
         end
         local width, height = self:GetWidth(), self:GetHeight()
-        local fitWidth, fitHeight = Clamp(width, b[1], b[3]), Clamp(height, b[2], b[4])
+        local fitWidth, fitHeight = Clamp(width, b[1], maxWidth), Clamp(height, b[2], maxHeight)
         if fitWidth ~= width or fitHeight ~= height then
             self:SetSize(fitWidth, fitHeight)
         end
@@ -585,8 +601,18 @@ function parts.Resizable(window, key, bounds, onResize)
     end)
     window.grip = grip
     window:HookScript("OnSizeChanged", function() onResize(false) end)
+    window:HookScript("OnShow", function(self) self:ApplyBounds() end)
+    resizables[#resizables + 1] = window
     return window
 end
+
+-- A new resolution or UI scale can leave a window bigger than the screen.
+local screenWatch = CreateFrame("Frame")
+screenWatch:RegisterEvent("DISPLAY_SIZE_CHANGED")
+screenWatch:RegisterEvent("UI_SCALE_CHANGED")
+screenWatch:SetScript("OnEvent", function()
+    for _, window in ipairs(resizables) do window:ApplyBounds() end
+end)
 
 function parts.Window(name, width, height, title)
     local window = CreateFrame("Frame", name, UIParent)

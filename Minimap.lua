@@ -21,10 +21,11 @@ local function FollowCursor()
     Place()
 end
 
--- A waiting invite shows as a pulsing accent dot on the icon, which stays
--- visible when a button collector moves the button into its bag.
+-- A waiting invite shows as a pulsing accent dot on the icon, and unread
+-- lobby chat turns the cap gold. Both stay visible in button collectors.
 local function Paint()
     local inviting = T.Incoming() ~= nil
+    parts.Art(button.icon, style.MEDIA .. (ns.notices.Unread() and "minimap-alert" or "minimap"))
     local accent = parts.Legible(style.Color("accent"))
     button.dot:SetVertexColor(accent[1], accent[2], accent[3])
     button.dot:SetShown(inviting)
@@ -45,6 +46,9 @@ local function Tooltip(self)
     if T.Incoming() then
         GameTooltip:AddLine(T.Incoming().from .. " invited you to a table", 0.45, 0.87, 0.47)
     end
+    if ns.notices.Unread() then
+        GameTooltip:AddLine("New lobby chat", 1, 0.82, 0.3)
+    end
     local here = T.Where(ns.player)
     local back = ns.match.Current() and "your game" or (here and "your table") or "the lobby"
     GameTooltip:AddLine("Left-click: lobby.  Right-click: " .. back .. ".  Drag to move.", 0.62, 0.62, 0.62)
@@ -63,7 +67,6 @@ local function Create()
     button.icon = button:CreateTexture(nil, "ARTWORK")
     button.icon:SetSize(20, 20)
     button.icon:SetPoint("CENTER")
-    parts.Art(button.icon, style.MEDIA .. "minimap")
     button.ring = button:CreateTexture(nil, "OVERLAY")
     button.ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
     button.ring:SetSize(53, 53)
@@ -116,6 +119,10 @@ ns.Listen("LOGIN", function()
 end)
 
 ns.Listen("TABLES", function()
+    if button then Paint() end
+end)
+
+ns.Listen("NOTICES", function()
     if button then Paint() end
 end)
 

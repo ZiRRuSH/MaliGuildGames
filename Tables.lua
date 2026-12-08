@@ -140,6 +140,12 @@ function T.IsBot(name)
     return name == T.BOT
 end
 
+-- A game with several Jesters at the table can give each one a name.
+function T.BotName(t, seat)
+    local game = t and ns.games[t.game]
+    return game and game.botNames and game.botNames[seat - 1] or "Jester"
+end
+
 function T.Name(t)
     if t.practice then
         return ns.FirstName(t.host) .. "'s practice table"
@@ -243,7 +249,7 @@ end
 
 function T.Create(game, open, allowWatchers, mode, rules)
     local info = ns.games[game]
-    if not info or not ns.CanMessage() then
+    if not info or info.practiceOnly or not ns.CanMessage() then
         return false
     end
     if AtTable() then
@@ -268,12 +274,14 @@ function T.Create(game, open, allowWatchers, mode, rules)
     return true
 end
 
--- A practice table never leaves your client: Jester takes the other seat.
-function T.CreatePractice(game, level, mode, rules)
+-- A practice table never leaves your client: Jester takes the other seat,
+-- or as many as the game allows.
+function T.CreatePractice(game, level, mode, rules, bots)
     local info = ns.games[game]
     if not info or not info.Bot or (info.seats ~= 2 and (info.minSeats or 99) > 2) or not ns.player then
         return false
     end
+    bots = math.max(1, math.min(tonumber(bots) or 1, info.botSeats or 1))
     if AtTable() then
         ns.Print("Leave your current table first.")
         return false
@@ -282,9 +290,12 @@ function T.CreatePractice(game, level, mode, rules)
     local id = ns.session .. "t" .. nextTable
     tables[id] = {
         id = id, host = ns.player, game = game, open = false, watch = false, state = "full",
-        seats = { ns.player, T.BOT }, watchers = {}, watcherCount = 0, practice = true, level = level,
+        seats = { ns.player }, watchers = {}, watcherCount = 0, practice = true, level = level,
         mode = ns.GameMode(game, mode), rules = ns.EncodeTableRules(game, rules),
     }
+    for i = 1, bots do
+        tables[id].seats[i + 1] = T.BOT
+    end
     mine = id
     Refresh(tables[id])
     ns.Notify("SEATED", tables[id])
@@ -622,7 +633,8 @@ comm.On("TABLE", function(sender, _, _, id, game, flags, state, count, seats, ga
             tables[otherId] = nil
         end
     end
-    local wasSeated = tables[id] and T.SeatOf(tables[id], ns.player)
+    local known = tables[id] ~= nil
+    local wasSeated = known and T.SeatOf(tables[id], ns.player)
     flags = flags or ""
     tables[id] = {
         id = id, host = sender, game = game,
@@ -650,6 +662,9 @@ comm.On("TABLE", function(sender, _, _, id, game, flags, state, count, seats, ga
         ns.Print("You're no longer seated at " .. T.Name(tables[id]) .. ".")
     end
     Changed()
+    if not known then
+        ns.Notify("TABLEOPENED", tables[id])
+    end
 end)
 
 comm.On("CLOSE", function(sender, _, _, id)

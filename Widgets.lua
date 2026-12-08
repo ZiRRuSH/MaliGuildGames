@@ -241,6 +241,11 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
                 row.arrow:SetPoint("RIGHT", -7, 0)
                 row.arrow:SetTexture(ns.style.Icon("chevron-right"))
                 row.arrow:SetVertexColor(0.6, 0.58, 0.64)
+                row.star = CreateFrame("Button", nil, row)
+                row.star:SetSize(18, 18)
+                row.star:SetPoint("RIGHT", -5, 0)
+                row.star.icon = row.star:CreateTexture(nil, "ARTWORK")
+                row.star.icon:SetAllPoints()
                 menu.rows[i] = row
             end
             row:SetSize(menuWidth - menu.contentInset, 27)
@@ -249,10 +254,29 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
             row.text:SetText(entry.label)
             row.text:SetTextColor(entry.disabled and 0.45 or 0.9, entry.disabled and 0.45 or 0.88, entry.disabled and 0.45 or 0.84)
             row.arrow:SetShown(entry.children ~= nil)
-            row:SetEnabled(not entry.disabled)
-            local chosen = Contains(entry, getValue())
+            row:SetEnabled(not entry.disabled and not entry.header)
+            -- A heading names the group of rows under it and can't be picked.
+            if entry.header then
+                local accent = ns.parts.Legible(ns.style.Color("accent"))
+                row.text:SetTextColor(accent[1] * 0.85, accent[2] * 0.85, accent[3] * 0.85)
+            end
+            -- A star marks a favorite; clicking it toggles that without picking the row.
+            row.star:SetShown(entry.star ~= nil)
+            row.text:SetPoint("RIGHT", entry.star and -28 or -22, 0)
+            if entry.star then
+                local on = entry.star.on
+                row.star.icon:SetTexture(ns.style.Icon(on and "star-filled" or "star"))
+                row.star.icon:SetVertexColor(on and 0.98 or 0.55, on and 0.78 or 0.53, on and 0.3 or 0.6, on and 1 or 0.8)
+                row.star:SetScript("OnClick", function()
+                    entry.star.toggle()
+                    ShowMenu(level, level == 1 and Entries(entries) or list, owner)
+                    button:Update()
+                end)
+            end
+            local chosen = not entry.header and Contains(entry, getValue())
             row.fill:SetColorTexture(RowFill(chosen, false))
             row:SetScript("OnEnter", function(self)
+                if entry.header then return end
                 self.fill:SetColorTexture(RowFill(chosen, true))
                 if entry.children then ShowMenu(level + 1, entry.children, self)
                 else button:CloseFrom(level + 1) end

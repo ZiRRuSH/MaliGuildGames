@@ -10,7 +10,34 @@ import make_jester_icon as icon
 SIZE = icon.SIZE
 
 
-def round_icon():
+ALERT = {
+    "VIOLET": (230, 150, 30),
+    "MAROON": (150, 50, 10),
+    "LAVENDER_HIGH": (255, 240, 180),
+    "LAVENDER_LOW": (250, 196, 70),
+}
+
+
+def alert_background():
+    image = Image.new("RGBA", (SIZE, SIZE), (14, 9, 4, 255))
+    image.alpha_composite(icon.radial(SIZE, (430, 80), 330, (170, 100, 20), 0.55))
+    image.alpha_composite(icon.radial(SIZE, (256, 600), 360, (140, 50, 10), 0.7))
+    return image
+
+
+def alert_icon():
+    """The same cap in warm gold, shown while lobby chat is unread."""
+    saved = {name: getattr(icon, name) for name in ALERT}
+    for name, color in ALERT.items():
+        setattr(icon, name, color)
+    try:
+        return round_icon(alert_background())
+    finally:
+        for name, color in saved.items():
+            setattr(icon, name, color)
+
+
+def round_icon(base=None):
     mask = icon.concepts()["C3  final"]
     layer = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     layer.alpha_composite(icon.haze(mask))
@@ -21,7 +48,7 @@ def round_icon():
     layer.alpha_composite(motif)
     # Shrunk a little so the side bells stay inside the circle.
     scaled = layer.resize((int(SIZE * 0.9), int(SIZE * 0.9)), Image.LANCZOS)
-    image = icon.background()
+    image = base or icon.background()
     offset = (SIZE - scaled.width) // 2
     image.alpha_composite(scaled, (offset, offset + 14))
     circle = Image.new("L", (SIZE * 4, SIZE * 4), 0)
@@ -47,6 +74,9 @@ def main(out_dir):
     image = round_icon()
     image.resize((64, 64), Image.LANCZOS).save(out / "minimap.tga")
     preview(image, out / "minimap-preview.png")
+    alert = alert_icon()
+    alert.resize((64, 64), Image.LANCZOS).save(out / "minimap-alert.tga")
+    preview(alert, out / "minimap-alert-preview.png")
 
 
 if __name__ == "__main__":

@@ -282,9 +282,9 @@ end
 
 local function Names(t)
     local names = {}
-    for _, seated in ipairs(t.seats) do
+    for index, seated in ipairs(t.seats) do
         if seated then
-            names[#names + 1] = ns.FirstName(seated)
+            names[#names + 1] = T.IsBot(seated) and T.BotName(t, index) or ns.FirstName(seated)
         elseif #t.seats == 2 then
             names[#names + 1] = "?"
         end

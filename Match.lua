@@ -14,6 +14,9 @@ local BOT_BUDGET = 0.012
 local RESEND_AFTER = 3
 local RESEND_TRIES = 5
 local ACK_AGAIN = 2
+local AUTO_DELAY = 0.6
+local STATE_PART = 180
+local STATE_PARTS_MAX = 8
 local SYNC_WAIT = 5
 
 local match
@@ -44,8 +47,11 @@ function M.MySeat()
     return t and match and t.id == match.tableId and T.SeatOf(t, ns.player)
 end
 
+local AutoCheck
+
 local function Changed()
     ns.Notify("MATCH", match)
+    if AutoCheck then AutoCheck() end
 end
 
 -- Any move ends an offer, and the answer to it.
@@ -344,11 +350,11 @@ thinker:Hide()
 
 local Now = debugprofilestop and function() return debugprofilestop() / 1000 end or os.clock
 
+-- The Jester whose turn it is, when a practice table has more than one.
 local function BotSeat(t)
-    for seat, name in ipairs(t.seats) do
-        if T.IsBot(name) then
-            return seat
-        end
+    local turn = match.game.Turn(match.state)
+    if turn and T.IsBot(t.seats[turn]) then
+        return turn
     end
 end
 
@@ -359,6 +365,11 @@ local function BotMove(job, move)
     match.thinking = nil
     if not move or not match.game.Legal(match.state, job.seat, move) then
         ns.Print("Jester couldn't find a move and resigns.")
+        if match.game.Drop then
+            local result = match.game.Drop(match.state, job.seat)
+            if result then Finish(result) else Changed() M.BotCheck() end
+            return
+        end
         Finish({ winner = 3 - job.seat, resigned = job.seat })
         return
     end
@@ -406,13 +417,37 @@ thinker:SetScript("OnUpdate", function(self)
     end
 end)
 
+-- Some games make moves on a player's behalf, like answering a shot from
+-- their hidden fleet or dealing the next hand. They go out after a short
+-- pause the game can set, if nothing changed.
+function AutoCheck()
+    local seat = M.MySeat()
+    local game = match and match.game
+    if not seat or match.result or not game.AutoMove or not game.Automatic(match.state, seat) then
+        return
+    end
+    local current, seq = match, match.seq
+    C_Timer.After(game.AutoWait and game.AutoWait(match.state, seat) or AUTO_DELAY, function()
+        if match == current and match.seq == seq and not match.result and game.Automatic(match.state, seat) then
+            local move = game.AutoMove(match.state, seat)
+            if move then M.Play(move) end
+        end
+    end)
+end
+
+-- Something a game was waiting on arrived (a hidden card, say), so its
+-- automatic move may be ready now.
+function M.Nudge()
+    if match and AutoCheck then AutoCheck() end
+end
+
 function M.BotCheck()
     local t = Practice()
     if not t or match.result then
         return
     end
     local seat = BotSeat(t)
-    if not seat or match.game.Turn(match.state) ~= seat then
+    if not seat then
         return
     end
     local game = match.game
@@ -422,7 +457,7 @@ function M.BotCheck()
     thinker.job = {
         match = match, seq = match.seq, seat = seat, level = t.level, copy = copy,
         routine = coroutine.create(game.Bot),
-        readyAt = GetTime() + (game.botPace or BOT_DELAY) + math.random() * BOT_DELAY_SPREAD,
+        readyAt = GetTime() + (game.botPace or BOT_DELAY) + math.random() * (game.botSpread or BOT_DELAY_SPREAD),
     }
     thinker:Show()
 end
@@ -461,13 +496,27 @@ local function FromEndCode(code)
     end
 end
 
+-- A saved game too long for one message goes in numbered parts. Anything
+-- that fits stays one STATE, which older versions understand.
 function M.SendState(name)
     local t = T.Mine()
     if not t or not match or match.tableId ~= t.id then
         return
     end
-    ns.net.ToPlayer(name, "STATE", { t.id, match.gameNumber, match.seq, match.first, EndCode(match.result) },
-        nil, { tail = match.game.Save(match.state) })
+    local fields = { t.id, match.gameNumber, match.seq, match.first, EndCode(match.result) }
+    local saved = match.game.Save(match.state)
+    local whole = #table.concat({ comm.PROTOCOL, "STATE", unpack(fields) }, ":") + 1 + #saved
+    if whole <= comm.MAX_LENGTH then
+        ns.net.ToPlayer(name, "STATE", fields, nil, { tail = saved })
+        return
+    end
+    local total = math.ceil(#saved / STATE_PART)
+    for part = 1, total do
+        local piece = { unpack(fields) }
+        piece[#piece + 1] = part
+        piece[#piece + 1] = total
+        ns.net.ToPlayer(name, "STATEP", piece, nil, { tail = saved:sub((part - 1) * STATE_PART + 1, part * STATE_PART) })
+    end
 end
 
 -- Leaving mid-game forfeits, whichever of the resign or the seat change arrives first.
@@ -614,10 +663,37 @@ local function ApplyState(sender, id, gameNumber, seq, first, ending, saved)
     return true
 end
 
-comm.On("STATE", function(sender, _, _, id, gameNumber, seq, first, ending, ...)
-    local saved = table.concat({ ... }, ":")
+local function ReceivedState(sender, id, gameNumber, seq, first, ending, saved)
     if not ApplyState(sender, id, gameNumber, seq, first, ending, saved) then
         early = { at = GetTime(), args = { sender, id, gameNumber, seq, first, ending, saved } }
+    end
+end
+
+comm.On("STATE", function(sender, _, _, id, gameNumber, seq, first, ending, ...)
+    ReceivedState(sender, id, gameNumber, seq, first, ending, table.concat({ ... }, ":"))
+end)
+
+local parts = {}
+
+comm.On("STATEP", function(sender, _, _, id, gameNumber, seq, first, ending, part, total, ...)
+    part, total = tonumber(part), tonumber(total)
+    if not part or not total or part < 1 or part > total or total > STATE_PARTS_MAX then
+        return
+    end
+    local key = sender:lower() .. "#" .. tostring(id) .. "#" .. tostring(gameNumber) .. "#" .. tostring(seq)
+    local pending = parts[key]
+    if not pending or pending.total ~= total then
+        pending = { total = total, pieces = {}, count = 0 }
+        parts[key] = pending
+        C_Timer.After(SYNC_WAIT * 2, function() parts[key] = nil end)
+    end
+    if not pending.pieces[part] then
+        pending.pieces[part] = table.concat({ ... }, ":")
+        pending.count = pending.count + 1
+    end
+    if pending.count == total then
+        parts[key] = nil
+        ReceivedState(sender, id, gameNumber, seq, first, ending, table.concat(pending.pieces))
     end
 end)
 

@@ -18,6 +18,8 @@ local function SeatName(t, seat)
     local name = t.seats[seat]
     if not name then
         return "Someone"
+    elseif T.IsBot(name) then
+        return T.BotName(t, seat)
     end
     return ns.IsMe(name) and "You" or ns.FirstName(name)
 end
@@ -30,6 +32,10 @@ function ns.MatchStatus(t, match, hosting)
         local reason = match.game.ResultReason and match.game.ResultReason(result)
         local text = ns.ResultText(t, result, after)
         return reason and (reason .. " " .. text) or text
+    end
+    local own = match.game.Status and match.game.Status(match.state, T.SeatOf(t, ns.player), t)
+    if own then
+        return own
     end
     local turn = match.game.Turn(match.state)
     local mover = turn and SeatName(t, turn)
@@ -114,7 +120,8 @@ local function RefreshTable()
         if index <= #t.seats then
             row.avatar:SetPlayer(seated or nil)
             if seated then
-                style.SetText(row.name, seated)
+                style.SetText(row.name, T.IsBot(seated) and #t.seats > 2
+                    and (T.BotName(t, index) .. " (computer)") or seated)
                 row.name:SetTextColor(0.9, 0.88, 0.84)
             else
                 row.name:SetText("Empty seat")
@@ -253,7 +260,29 @@ end
 
 -- New table dialog
 
-local choice = { game = "four", open = true, watch = true, practice = false, level = "normal", modes = {}, rules = {} }
+local GAME_GROUPS = {
+    { "Board games", { "checkers", "chess", "four", "kablammo" } },
+    { "Card games", { "holdem" } },
+    { "Dice and darts", { "darts", "greedle" } },
+}
+local DEFAULT_FAVORITES = { holdem = true, chess = true, darts = true }
+
+-- Favorite games sit at the top of the New table list, for every character.
+function ns.FavoriteGames()
+    return (ns.db and ns.db.favoriteGames) or DEFAULT_FAVORITES
+end
+
+function ns.SetFavoriteGame(game, on)
+    if not ns.db then return end
+    if not ns.db.favoriteGames then
+        ns.db.favoriteGames = {}
+        for key in pairs(DEFAULT_FAVORITES) do ns.db.favoriteGames[key] = true end
+    end
+    ns.db.favoriteGames[game] = on and true or nil
+end
+
+local choice = { game = "four", open = true, watch = true, practice = false, level = "normal", modes = {}, rules = {},
+    bots = 3 }
 local NEW_TABLE_HEIGHT, RULES_TOP, RULE_ROW = 290, -224, 32
 
 local function Levels()
@@ -262,12 +291,15 @@ end
 
 local function UpdatePractice()
     local canPractice = Levels() ~= nil
+    local only = ns.games[choice.game].practiceOnly
     if not canPractice then
         choice.practice = false
+    elseif only then
+        choice.practice = true
     end
     newTable.practice:SetChecked(choice.practice)
-    newTable.practice:SetEnabled(canPractice)
-    newTable.practiceLabel:SetAlpha(canPractice and 1 or 0.45)
+    newTable.practice:SetEnabled(canPractice and not only)
+    newTable.practiceLabel:SetAlpha(canPractice and not only and 1 or 0.45)
     newTable.open:SetEnabled(not choice.practice)
     newTable.watch:SetEnabled(not choice.practice)
     newTable.openLabel:SetAlpha(choice.practice and 0.45 or 1)
@@ -275,6 +307,9 @@ local function UpdatePractice()
     newTable.computer:SetShown(choice.practice)
     newTable.computerLabel:SetShown(choice.practice)
     newTable.computer:Update()
+    local many = (ns.games[choice.game].botSeats or 1) > 1
+    newTable.bots:SetShown(choice.practice and many)
+    newTable.bots:Update()
     local hasModes = ns.games[choice.game].modes ~= nil
     newTable.mode:SetShown(hasModes)
     newTable.modeLabel:SetShown(hasModes)
@@ -350,10 +385,32 @@ local function CreateNewTable()
     tinsert(UISpecialFrames, addonName .. "NewTable")
     ns.ui.Label(newTable, "Game", 18, -52, "GameFontNormalSmall")
     local entries = function()
-        local list = {}
-        for _, game in ipairs(ns.gameOrder) do
-            list[#list + 1] = { label = ns.games[game].name, value = game }
+        local favorites = ns.FavoriteGames()
+        local function Entry(game)
+            return { label = ns.games[game].name, value = game,
+                star = { on = favorites[game] or false, toggle = function() ns.SetFavoriteGame(game, not favorites[game]) end } }
         end
+        local list, placed = {}, {}
+        local function Section(title, games)
+            local rows = {}
+            for _, game in ipairs(games) do
+                if ns.games[game] and not placed[game] then rows[#rows + 1] = game end
+            end
+            if #rows == 0 then return end
+            table.sort(rows, function(a, b) return ns.games[a].name < ns.games[b].name end)
+            list[#list + 1] = { label = title, header = true }
+            for _, game in ipairs(rows) do
+                placed[game] = true
+                list[#list + 1] = Entry(game)
+            end
+        end
+        local starred = {}
+        for _, game in ipairs(ns.gameOrder) do
+            if favorites[game] then starred[#starred + 1] = game end
+        end
+        Section("Favorites", starred)
+        for _, group in ipairs(GAME_GROUPS) do Section(group[1], group[2]) end
+        Section("More games", ns.gameOrder)
         return list
     end
     newTable.game = ns.ui.Dropdown(newTable, 150, entries,
@@ -384,7 +441,7 @@ local function CreateNewTable()
     newTable.watch, newTable.watchLabel = Check(newTable, "Allow watchers", -132, "watch")
     newTable.practice, newTable.practiceLabel = Check(newTable, "Practice against the computer", -160, "practice")
     newTable.computerLabel = ns.ui.Label(newTable, "Computer", 48, -194, "GameFontNormalSmall")
-    newTable.computer = ns.ui.Dropdown(newTable, 120, function()
+    newTable.computer = ns.ui.Dropdown(newTable, 84, function()
             local list = {}
             for _, entry in ipairs(Levels() or {}) do
                 list[#list + 1] = { label = entry[2], value = entry[1] }
@@ -394,13 +451,24 @@ local function CreateNewTable()
         function() return choice.level end,
         function(value) choice.level = value end)
     newTable.computer:SetPoint("TOPLEFT", 110, -188)
+    newTable.bots = ns.ui.Dropdown(newTable, 96, function()
+            local list = {}
+            for count = 1, ns.games[choice.game].botSeats or 1 do
+                list[#list + 1] = { label = count == 1 and "1 Jester" or (count .. " Jesters"), value = count }
+            end
+            return list
+        end,
+        function() return math.min(choice.bots, ns.games[choice.game].botSeats or 1) end,
+        function(value) choice.bots = value end)
+    newTable.bots:SetPoint("TOPLEFT", 198, -188)
     local create = parts.Button(newTable, "Create", 100)
     create:SetPoint("BOTTOMRIGHT", -122, 14)
     style.SetButtonActive(create, true)
     create:SetScript("OnClick", function()
         local made
-        if choice.practice then
-            made = T.CreatePractice(choice.game, choice.level, choice.modes[choice.game], choice.rules[choice.game])
+        if choice.practice or ns.games[choice.game].practiceOnly then
+            made = T.CreatePractice(choice.game, choice.level, choice.modes[choice.game], choice.rules[choice.game],
+                choice.bots)
         else
             made = T.Create(choice.game, choice.open, choice.watch, choice.modes[choice.game], choice.rules[choice.game])
         end

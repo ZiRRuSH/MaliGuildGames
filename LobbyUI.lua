@@ -12,6 +12,7 @@ local TABLE_HEIGHT, TABLE_TOP = 66, -86
 local PLAYER_HEIGHT, PLAYER_TOP = 30, -84
 local PICTURE, BADGE = 64, 24
 local CHAT_MIN = 150
+local TABLE_MIN = 2
 local STATUS = {
     lobby = "|cff9d9d9dIn lobby|r",
     seated = "|cff72df79Seated|r",
@@ -275,7 +276,8 @@ local function Layout()
     local width, height = window:GetWidth(), window:GetHeight()
     listWidth = width - SIDE - MARGIN * 2 - GAP
     local side = width - SIDE - MARGIN
-    tableCount = math.max(2, math.floor((height + TABLE_TOP - CHAT_MIN - MARGIN) / TABLE_HEIGHT))
+    local wanted = math.max(CHAT_MIN, ns.charDB and ns.charDB.lobbyChat or CHAT_MIN)
+    tableCount = math.max(TABLE_MIN, math.floor((height + TABLE_TOP - MARGIN - wanted) / TABLE_HEIGHT))
     local chatTop = TABLE_TOP - tableCount * TABLE_HEIGHT - 8
     for index = 1, tableCount do
         tableRows[index] = tableRows[index] or CreateTableRow()
@@ -310,6 +312,9 @@ local function Layout()
     window.chatRule:ClearAllPoints()
     window.chatRule:SetPoint("TOPLEFT", MARGIN, chatTop)
     window.chatRule:SetWidth(listWidth)
+    window.chatGrip:ClearAllPoints()
+    window.chatGrip:SetPoint("LEFT", window.chatRule, "LEFT")
+    window.chatGrip:SetWidth(listWidth)
     window.chatLabel:ClearAllPoints()
     window.chatLabel:SetPoint("TOPLEFT", MARGIN, chatTop - 10)
     window.chat:ClearAllPoints()
@@ -317,6 +322,47 @@ local function Layout()
     window.chat:SetPoint("BOTTOMRIGHT", window, "BOTTOMLEFT", MARGIN + listWidth, MARGIN + 24 + 8)
     window.chatInput:SetWidth(listWidth)
     Refresh()
+end
+
+-- The line above the chat drags up and down a whole table row at a time.
+-- What's saved is the chat's height, so a taller window gives tables the room.
+local function PaintGrip()
+    local color = style.Color((window.chatGrip:IsMouseOver() or window.chatGrip.dragging) and "accent" or "border")
+    window.chatRule:SetColorTexture(color[1], color[2], color[3], 0.8)
+end
+
+local function DragChat()
+    local room = window:GetHeight() + TABLE_TOP - MARGIN
+    local _, y = GetCursorPosition()
+    local fromTop = window:GetTop() - y / window:GetEffectiveScale()
+    local most = math.max(TABLE_MIN, math.floor((room - CHAT_MIN) / TABLE_HEIGHT))
+    local rows = math.floor((fromTop + TABLE_TOP - 8) / TABLE_HEIGHT + 0.5)
+    rows = math.min(most, math.max(TABLE_MIN, rows))
+    if rows ~= tableCount then
+        ns.charDB.lobbyChat = math.floor(room - rows * TABLE_HEIGHT)
+        Layout()
+    end
+end
+
+local function SetUpGrip()
+    local grip = window.chatGrip
+    grip:SetScript("OnEnter", PaintGrip)
+    grip:SetScript("OnLeave", PaintGrip)
+    grip:SetScript("OnMouseDown", function(self)
+        self.dragging = true
+        self:SetScript("OnUpdate", DragChat)
+        PaintGrip()
+    end)
+    grip:SetScript("OnMouseUp", function(self)
+        self.dragging = false
+        self:SetScript("OnUpdate", nil)
+        PaintGrip()
+    end)
+    grip:SetScript("OnDoubleClick", function()
+        ns.charDB.lobbyChat = nil
+        Layout()
+    end)
+    parts.OnRepaint(PaintGrip)
 end
 
 local function CreateLobby()
@@ -373,6 +419,9 @@ local function CreateLobby()
 
     window.chatRule = style.Divider(window, -300, MARGIN, listWidth)
     window.chatLabel = ns.ui.Label(window, "Guild Lobby", 0, 0, "GameFontNormalSmall")
+    window.chatGrip = CreateFrame("Button", nil, window)
+    window.chatGrip:SetHeight(9)
+    window.chatGrip:SetFrameLevel(window:GetFrameLevel() + 5)
     window.chat = parts.ChatLog(window)
     window.chat:Fill(ns.chat.Lines("lobby"))
     window.chatInput = parts.ChatInput(window, function(text) return ns.chat.Send("lobby", text) end)
@@ -381,18 +430,33 @@ local function CreateLobby()
     -- Lobby options live behind a gear, like each game's.
     window.gear = style.IconButton(window, "gear", 22, 14)
     window.gear:SetPoint("TOPRIGHT", -34, -8)
-    window.gear:HookScript("OnEnter", function(self) ns.ui.Tip(self, "Options", "Badges, sounds and Flavor") end)
+    window.gear:HookScript("OnEnter", function(self) ns.ui.Tip(self, "Options", "Badges, sounds, notices and Flavor") end)
     window.gear:HookScript("OnLeave", function() GameTooltip:Hide() end)
     window.menu = parts.Menu(window, window.gear)
     window.menu:AddCheck("Ring-style player badges", ns.BadgeRings, ns.SetBadgeRings)
     window.menu:AddCheck("Game sounds", ns.SoundsOn, ns.SetSoundsOn)
     window.menu:AddDivider()
+    ns.ui.Label(window.menu, "While the lobby is closed", 12, window.menu.y - 2, "GameFontNormalSmall")
+    window.menu.y = window.menu.y - 20
+    local notices = ns.notices
+    window.menu:AddCheck("Show lobby chat in main chat", function() return notices.On("chat") end,
+        function(on) notices.Set("chat", on) end)
+    window.menu:AddCheck("Announce new tables", function() return notices.On("tables") end,
+        function(on) notices.Set("tables", on) end)
+    window.menu:AddCheck("Gold minimap button for new chat", function() return notices.On("glow") end,
+        function(on) notices.Set("glow", on) end)
+    window.menu:AddCheck("Notice sound", function() return notices.On("sound") end,
+        function(on) notices.Set("sound", on) end)
+    window.menu:AddDivider()
     window.menu:AddButton("Flavor...", parts.OpenFlavor)
     window.menu:Finish()
     ns.Listen("SOUNDS", function() window.menu:Refresh() end)
+    ns.Listen("NOTICES", function() window.menu:Refresh() end)
 
+    SetUpGrip()
     parts.Resizable(window, "lobby", { MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT }, Layout)
     window:HookScript("OnShow", function()
+        ns.notices.Seen()
         ns.RequestRoster()
         Layout()
     end)

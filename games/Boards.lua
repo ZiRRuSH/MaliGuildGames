@@ -104,6 +104,35 @@ local function Tile(texture, path, width, height)
     end
 end
 
+-- Paints a surface onto one texture of this size; any unknown key gets the first.
+-- Stretched, one tile spans the whole width, the way a cloth covers a table.
+function ns.SurfacePaint(texture, key, width, height, stretch)
+    local surface = surfaceByKey[key] or surfaces[1]
+    local path = ns.style.MEDIA .. "surfaces\\" .. surface[1]
+    if surface[4] == "whole" then
+        ns.parts.Art(texture, path)
+        if stretch then
+            texture:SetTexCoord(0, 1, 0, 1)
+        else
+            texture:SetTexCoord(0, math.min(1, width / WHOLE_WIDTH), 0, math.min(1, height / WHOLE_HEIGHT))
+        end
+    elseif stretch then
+        ns.parts.Art(texture, path)
+        texture:SetTexCoord(0, 1, 0, math.min(1, height / width))
+    else
+        Tile(texture, path, width, height)
+    end
+end
+
+-- Surface choices for a card table, which always has one.
+function ns.FeltChoices()
+    local choices = { { "deck", "Match the deck" } }
+    for _, surface in ipairs(surfaces) do
+        choices[#choices + 1] = { surface[1], surface[2] }
+    end
+    return choices
+end
+
 -- A tray the dice sit on; tray:Apply(key) switches surfaces.
 function ns.SurfaceTray(parent, width, height)
     local style, parts = ns.style, ns.parts
