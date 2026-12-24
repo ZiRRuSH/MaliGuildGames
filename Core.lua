@@ -22,6 +22,7 @@ local db
 local peers = {}
 ns.peers = peers
 ns.VERSION = VERSION
+ns.TITLE = "Mali's Tavern"
 local roster = {}
 local pings = {}
 local bursts = {}
@@ -81,8 +82,12 @@ local function LearnMyName(name)
     name = ns.CleanName(name)
     if name and not myNames[name:lower()] then
         myNames[name:lower()] = true
+        local before = ns.player
         ns.player = name
         Log("Recognized myself as " .. name)
+        if before and before ~= name then
+            ns.Notify("MYNAME", before, name)
+        end
     end
 end
 
@@ -166,13 +171,46 @@ local function FindMember(input)
 end
 ns.FindMember = FindMember
 
--- Before the roster loads, a guildmate who just spoke to us counts as online.
+-- A guildmate by the roster, a friend by the friends list; anyone else (a
+-- friend's friend at your table) while they keep answering. Before the roster
+-- loads, a guildmate who just spoke to us counts as online.
+-- Players made up by /mgg debug conjure, by what they pretend to be: "guild",
+-- "friend" or "offline". Nothing is ever sent to them, and a /reload forgets them.
+local conjured = {}
+
+function ns.ConjuredAs(name)
+    return name and conjured[name:lower()] or nil
+end
+
+function ns.SetConjured(name, kind)
+    conjured[name:lower()] = kind
+end
+
+function ns.ClearConjured()
+    for key in pairs(conjured) do
+        for name in pairs(peers) do
+            if name:lower() == key then peers[name] = nil end
+        end
+    end
+    wipe(conjured)
+end
+
 function ns.IsOnline(name)
+    local fake = ns.ConjuredAs(name)
+    if fake then
+        return fake ~= "offline"
+    end
     local member = name and roster[name:lower()]
     if member then
         return member.online
+    elseif not name then
+        return false
+    elseif ns.friends.Is(name) then
+        return ns.friends.IsOnline(name)
+    elseif IsInGuild() and next(roster) == nil then
+        return true
     end
-    return next(roster) == nil
+    return ns.net.Reachable(name)
 end
 
 function ns.FirstName(name)
@@ -190,7 +228,7 @@ function ns.ClassColor(name)
         class = select(2, UnitClass("player"))
     else
         local member = name and roster[name:lower()]
-        class = member and member.class
+        class = member and member.class or (name and peers[name] and peers[name].class)
     end
     local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
     if color then
@@ -241,15 +279,60 @@ function ns.CompareVersions(a, b)
     return 0
 end
 
-local function Seen(sender, protocol, version, status)
+-- /mgg debug guild: a made-up guild on your screen only, for trying lobby chat
+-- without one. A real guild always wins, and a /reload ends it.
+local pretendGuild
+
+local function MyGuild()
+    if not IsInGuild() then return pretendGuild end
+    local guild = GetGuildInfo and GetGuildInfo("player")
+    if ns.IsSecret(guild) then return nil end
+    return guild ~= "" and guild or nil
+end
+ns.MyGuild = MyGuild
+
+function ns.PretendGuild()
+    return not IsInGuild() and pretendGuild ~= nil
+end
+
+-- On the roster, heard on the guild channel, or said hello naming our guild:
+-- the roster can lag well behind someone who just logged in.
+function ns.IsGuildmate(name)
+    if not name then
+        return false
+    end
+    if ns.ConjuredAs(name) then
+        return ns.ConjuredAs(name) == "guild" and MyGuild() ~= nil
+    end
+    if not IsInGuild() then
+        return false
+    end
+    if FindMember(name) then
+        return true
+    end
+    local path = ns.net.Path(name)
+    if path and path.heardGuild then
+        return true
+    end
+    local peer = peers[name]
+    return peer ~= nil and peer.guild ~= nil and peer.guild == MyGuild()
+end
+
+local function MyClass()
+    return select(2, UnitClass("player")) or ""
+end
+
+local function Seen(sender, protocol, version, status, guild, class)
     local peer = peers[sender] or {}
     peers[sender] = peer
     peer.protocol, peer.version, peer.seen = protocol, version or "?", time()
     peer.away = status == "away"
+    if guild then peer.guild = guild ~= "" and guild or nil end
+    if class and class:match("^%u+$") then peer.class = class end
     local newer = protocol > comm.PROTOCOL or (version and ns.CompareVersions(version, VERSION) > 0)
     if newer and not warnedNewer then
         warnedNewer = true
-        Print(sender .. " has a newer Mali Guild Games (" .. tostring(version) .. "). Update to keep playing together.")
+        Print(sender .. " has a newer version of " .. ns.TITLE .. " (" .. tostring(version) .. "). Update to keep playing together.")
     end
     ns.Notify("PEERS")
 end
@@ -282,7 +365,8 @@ local function SayHello(refresh)
     if not IsInGuild() or IsTrial() then
         return
     end
-    comm.Send("HELLO", "GUILD", nil, { VERSION, session, ns.MyStatus(), refresh and "r" or "" })
+    comm.Send("HELLO", "GUILD", nil, { VERSION, session, ns.MyStatus(), refresh and "r" or "", MyGuild() or "", "",
+        MyClass() })
 end
 
 -- For someone our guild messages don't reach, or someone we've only just noticed.
@@ -290,9 +374,10 @@ local function HelloTo(name)
     if IsTrial() then
         return
     end
-    comm.Send("HELLO", "WHISPER", name, { VERSION, "w" .. session, ns.MyStatus(), "" })
+    comm.Send("HELLO", "WHISPER", name, { VERSION, "w" .. session, ns.MyStatus(), "", MyGuild() or "", name, MyClass() })
 end
 ns.net.OnWhisperOnly = HelloTo
+ns.HelloTo = HelloTo
 
 local refreshing = false
 
@@ -316,13 +401,16 @@ local function Refresh()
     C_Timer.After(REFRESH + math.random() * REFRESH_JITTER, Refresh)
 end
 
-comm.On("HELLO", function(sender, channel, protocol, version, token, status, refresh)
+comm.On("HELLO", function(sender, channel, protocol, version, token, status, refresh, guild, you, class)
     if token == session then
         LearnMyName(sender)
         return
     end
+    if you and you ~= "" and not ns.IsMe(you) and ns.FirstName(you) == UnitName("player") then
+        LearnMyName(you)
+    end
     local known = peers[sender] ~= nil
-    Seen(sender, protocol, version, status)
+    Seen(sender, protocol, version, status, guild or "", class)
     if protocol == comm.PROTOCOL then
         ns.net.Check(sender)
     end
@@ -334,13 +422,20 @@ comm.On("HELLO", function(sender, channel, protocol, version, token, status, ref
     if IsTrial() then
         return
     end
-    C_Timer.After(math.random() * HERE_JITTER, function()
-        comm.Send("HERE", "WHISPER", sender, { VERSION, ns.MyStatus(), token })
+    -- Guild hellos are answered a little apart; a whispered one wants its answer now.
+    local wait = channel == "GUILD" and math.random() * HERE_JITTER or 0
+    C_Timer.After(wait, function()
+        comm.Send("HERE", "WHISPER", sender, { VERSION, ns.MyStatus(), token, sender, MyGuild() or "", MyClass() })
     end)
 end)
 
-comm.On("HERE", function(sender, _, protocol, version, status, token)
-    Seen(sender, protocol, version, status)
+-- The answer says what name it reached us by. Without a guild that's the only
+-- way to learn our full name, since the game gives only the first part.
+comm.On("HERE", function(sender, _, protocol, version, status, token, you, guild, class)
+    if you and you ~= "" and not ns.IsMe(you) and ns.FirstName(you) == UnitName("player") then
+        LearnMyName(you)
+    end
+    Seen(sender, protocol, version, status, guild or "", class)
     if token == session then
         ns.net.Confirm(sender)
     elseif protocol == comm.PROTOCOL then
@@ -358,7 +453,7 @@ function comm.Heard(sender, channel, kind)
     if kind ~= "TABLE" then
         Log("Got " .. kind .. " from " .. sender .. " via " .. tostring(channel))
     end
-    if not peers[sender] and not QUIET[kind] and IsInGuild() then
+    if not peers[sender] and not QUIET[kind] and (ns.IsGuildmate(sender) or ns.friends.Is(sender)) then
         local key = sender:lower()
         if not asked[key] or GetTime() - asked[key] > ASK_AGAIN then
             asked[key] = GetTime()
@@ -399,9 +494,6 @@ end)
 function ns.CanMessage()
     if IsTrial() then
         Print("Trial and veteran accounts can't send addon messages on WoW Forever.")
-        return false
-    elseif not IsInGuild() then
-        Print("You need to be in a guild.")
         return false
     end
     return true
@@ -605,8 +697,59 @@ local function ChatCheck()
     end)
 end
 
+-- Fills the chat of the table you're at, so its look can be checked anywhere, even at practice.
+local function ChatFill()
+    local T = ns.tables
+    local t = T.Where(ns.player)
+    if not t then
+        if not MyGuild() then
+            Print("Not at a table, and there's no lobby chat without a guild: /mgg debug guild makes a pretend one.")
+            return
+        end
+        ns.chat.Fill(ns.ConjureGuildmates(3), 25, "lobby")
+        return
+    end
+    local names = {}
+    for seat, name in ipairs(t.seats) do
+        if name then names[#names + 1] = T.IsBot(name) and T.BotName(t, seat) or name end
+    end
+    ns.chat.Fill(names, 25, "table")
+    ns.Notify("MATCH")
+end
+
+local function PretendGuild(args)
+    if IsInGuild() then
+        Print("You're in a guild, so lobby chat is already the real thing.")
+        return
+    end
+    local word = (args or ""):lower()
+    if pretendGuild and word ~= "on" or word == "off" then
+        pretendGuild = nil
+        Print("The pretend guild is gone.")
+    else
+        pretendGuild = "Mali Collegium"
+        Print("Pretend guild on, on your screen only: nothing you type in its lobby chat is sent. Post there and a "
+            .. "made-up guildmate answers a few seconds later; close the lobby first to see the main-chat line and "
+            .. "minimap glow. /mgg debug guild again ends it.")
+    end
+    ns.Notify("PEERS")
+    ns.Notify("FRIENDS")
+end
+
+-- Back to what a new player sees: default options and rooms, first-size windows,
+-- the welcome tips and every game's rules pulsing again.
+local function Fresh()
+    local db, char = ns.db, ns.charDB
+    db.gameOptions, db.seenRules, db.lobbyRoom, db.lobbyView, db.hideWelcome = nil, nil, nil, nil, nil
+    char.lobbyChat, char.sizes, char.gamePoints, char.lobbyPoint, char.tablePoint = nil, nil, nil, nil, nil
+    Print("Game options, lobby room and view, window sizes and places, the welcome tips and the rules you've seen "
+        .. "are back to a new player's. /reload to see it all fresh.")
+end
+
 local debugCommands = {
     chat = ChatCheck,
+    chatfill = ChatFill,
+    guild = PretendGuild,
     hello = function()
         if ns.CanMessage() then
             SayHello()
@@ -619,31 +762,41 @@ local debugCommands = {
     status = Status,
     report = Report,
     log = ShowLog,
+    fonts = function() ns.style.Diagnose(Print) end,
+    fresh = Fresh,
 }
 
 ns.debugCommands = debugCommands
 
 local function Help()
     Print("/mgg  open the lobby")
+    Print("/mgg welcome  the welcome tips")
     Print("/mgg flavor  theme, colors, text size and sounds")
     Print("/mgg reset  put every window back to its first size and place")
-    Print("/mgg debug  testing tools")
 end
 
+-- The testing tools aren't in the everyday help; anyone who finds /mgg debug
+-- gets the short list, and the connection tools live one step further in.
 local function DebugHelp()
-    Print("Testing tools:")
-    Print("  /mgg debug hello  announce yourself to guildmates")
-    Print("  /mgg debug who  guildmates seen with the addon")
-    Print("  /mgg debug ping <name>  round trip to one guildmate")
-    Print("  /mgg debug burst <n>  send n guild messages through the rate limiter")
-    Print("  /mgg debug burst raw <n>  send them all at once, to see the server's limit")
-    Print("  /mgg debug report  everything to share when games or chat aren't getting through")
-    Print("  /mgg debug status  connection details")
-    Print("  /mgg debug log  toggle the message log in chat (show, clear)")
-    Print("  /mgg debug chat  check that logged messages work, for lobby chat")
-    Print("  /mgg debug tables  every table your client knows about")
-    Print("  /mgg debug sounds  play each game sound in turn")
+    Print("Testing tools, on your screen only: /mgg debug <tool>")
+    Print("  guild  a pretend guild, to try lobby chat")
+    Print("  chatfill  fill the table or lobby chat")
+    Print("  conjure [game | players | invite | clear]  made-up tables and players")
+    Print("  fresh  back to a new player's view, after a /reload")
+    Print("  sounds  play each game sound")
+    Print("  school [reset | unlock]  start the chess school over, or open every lesson")
+    Print("  fonts  list any text that isn't drawing")
+    Print("  net  connection tools")
 end
+
+local function NetHelp()
+    Print("Connection tools: /mgg debug <tool>")
+    Print("  hello / who  announce yourself / guildmates seen")
+    Print("  ping <name>  round trip to one guildmate")
+    Print("  burst [raw] <n>  test the message rate limit")
+    Print("  status / report / log / chat / tables  details to share when something isn't getting through")
+end
+debugCommands.net = NetHelp
 
 local function Split(message)
     local command, args = message:match("^%s*(%S*)%s*(.-)%s*$")
@@ -656,6 +809,8 @@ SlashCmdList.MALIGUILDGAMES = function(message)
     local command, args = Split(message)
     if command == "" then
         if ns.ToggleLobby then ns.ToggleLobby() end
+    elseif command == "welcome" then
+        if ns.ShowWelcome then ns.ShowWelcome(true) end
     elseif command == "flavor" then
         if ns.ToggleFlavor then ns.ToggleFlavor() end
     elseif command == "reset" then

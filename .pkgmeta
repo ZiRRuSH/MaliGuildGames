@@ -3,4 +3,5 @@ package-as: MaliGuildGames
 ignore:
     - art
     - tests
+    - tools
     - .gitignore

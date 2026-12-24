@@ -9,8 +9,10 @@ local CANDIDATES = {
     win = { "UI_EPICLOOT_TOAST", "LEVELUPSOUND", "READY_CHECK" },
     lose = { "IG_QUEST_FAILED", "IG_QUEST_LOG_ABANDON_QUEST" },
     notice = { "TELL_MESSAGE", "U_CHAT_SCROLL_BUTTON" },
+    broken = { "RAID_WARNING", "READY_CHECK" },
+    chips = { "LOOT_WINDOW_COIN_SOUND", "IG_MAINMENU_OPTION_CHECKBOX_ON" },
 }
-local ORDER = { "drop", "move", "turn", "win", "lose", "notice" }
+local ORDER = { "drop", "move", "turn", "win", "lose", "notice", "broken", "chips" }
 
 local function Find(moment)
     for _, name in ipairs(CANDIDATES[moment] or {}) do

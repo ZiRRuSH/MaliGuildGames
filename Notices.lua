@@ -64,7 +64,7 @@ ns.Listen("LOBBYCHAT", function(sender, line)
         return
     end
     if notices.On("chat") then
-        print(TAG .. "MGG Lobby >|r " .. line)
+        print(TAG .. "Tavern Lobby >|r " .. line)
     end
     if not unread then
         unread = true
@@ -88,7 +88,7 @@ ns.Listen("TABLEOPENED", function(t)
         local info = ns.games[t.game]
         local game = info and info.name or t.gameName or t.game
         local _, mode = ns.GameMode(t.game, t.mode)
-        print(TAG .. "MGG >|r " .. ns.FirstName(t.host) .. " opened " .. Article(game) .. " " .. game .. " table"
+        print(TAG .. "Tavern >|r " .. ns.FirstName(t.host) .. " opened " .. Article(game) .. " " .. game .. " table"
             .. (mode and (" (" .. mode .. ")") or "") .. ".")
     end
     Chime()

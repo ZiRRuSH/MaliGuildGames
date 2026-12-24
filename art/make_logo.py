@@ -1,4 +1,4 @@
-"""CurseForge logo for Mali Guild Games, in the Mali family logo style."""
+"""CurseForge logo for Mali's Tavern, in the Mali family logo style."""
 import sys
 from pathlib import Path
 
@@ -14,6 +14,7 @@ RULE = (150, 130, 190)
 TEXT_TOP = (226, 210, 255)
 TEXT_BOTTOM = (200, 202, 214)
 DIAMOND = (184, 152, 238)
+APOSTROPHE = "\u2019"
 
 
 def motif_layer():
@@ -60,14 +61,15 @@ def frame(image):
 def spaced_text(text, size, tracking):
     font = ImageFont.truetype(FONT, size)
     widths = [font.getlength(ch) for ch in text]
-    total = int(sum(widths) + tracking * (len(text) - 1))
+    gaps = [tracking * 0.35 if APOSTROPHE in (a, b) else tracking for a, b in zip(text, text[1:])] + [0]
+    total = int(sum(widths) + sum(gaps))
     ascent, descent = font.getmetrics()
     mask = Image.new("L", (total + 4, ascent + descent), 0)
     draw = ImageDraw.Draw(mask)
     x = 0
-    for ch, width in zip(text, widths):
+    for ch, width, gap in zip(text, widths, gaps):
         draw.text((x, 0), ch, font=font, fill=255)
-        x += width + tracking
+        x += width + gap
     box = mask.getbbox()
     mask = mask.crop(box)
     gradient = Image.new("RGBA", mask.size)
@@ -80,28 +82,39 @@ def spaced_text(text, size, tracking):
     return gradient
 
 
-def title(image, text, size, tracking, center_y):
-    words = spaced_text(text, size, tracking)
+def place(image, words, center_y):
     w, h = words.size
     x, y = (SIZE - w) // 2, center_y - h // 2
     shadow = Image.new("RGBA", words.size, (0, 0, 0, 0))
     shadow.putalpha(words.getchannel("A").filter(ImageFilter.GaussianBlur(5)).point(lambda v: int(v * 0.7)))
     image.alpha_composite(shadow, (x, y + 4))
     image.alpha_composite(words, (x, y))
-    draw = ImageDraw.Draw(image)
-    span = min(w + 90, SIZE - 2 * 110)
+    return y, w, h
+
+
+def rule(draw, y, span, middle=False):
     left, right = (SIZE - span) // 2, (SIZE + span) // 2
-    for rule_y in (y - 34, y + h + 34):
-        draw.line([(left, rule_y), (right, rule_y)], fill=RULE + (255,), width=2)
-        diamond(draw, left, rule_y, 6, RULE + (255,))
-        diamond(draw, right, rule_y, 6, RULE + (255,))
+    color = RULE + (255,)
+    if middle:
+        mid, gap = SIZE // 2, 22
+        draw.line([(left, y), (mid - gap, y)], fill=color, width=2)
+        draw.line([(mid + gap, y), (right, y)], fill=color, width=2)
+        diamond(draw, mid, y, 9, color)
+    else:
+        draw.line([(left, y), (right, y)], fill=color, width=2)
+    diamond(draw, left, y, 6, color)
+    diamond(draw, right, y, 6, color)
 
 
-def logo(text, size=100, tracking=20):
+def logo(small, big):
     image = background()
-    art = motif_layer().resize((640, 640), Image.LANCZOS)
-    image.alpha_composite(art, ((SIZE - 640) // 2, 80))
-    title(image, text, size, tracking, 800)
+    art = motif_layer().resize((560, 560), Image.LANCZOS)
+    image.alpha_composite(art, ((SIZE - 560) // 2, 64))
+    draw = ImageDraw.Draw(image)
+    y1, _, h1 = place(image, spaced_text(small, 62, 30), 682)
+    y2, w2, h2 = place(image, spaced_text(big, 128, 24), 806)
+    rule(draw, (y1 + h1 + y2) // 2, w2 + 100, middle=True)
+    rule(draw, y2 + h2 + 32, w2 + 100)
     frame(image)
     return image.convert("RGB")
 
@@ -109,19 +122,10 @@ def logo(text, size=100, tracking=20):
 def main(out_dir):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    variants = {"mali-games": "MALI GAMES", "guild-games": "GUILD GAMES"}
-    previews = []
-    for slug, text in variants.items():
-        image = logo(text)
-        image.save(out / f"logo-{slug}-1024.png")
-        image.resize((512, 512), Image.LANCZOS).save(out / f"logo-{slug}-512.png")
-        small = image.resize((400, 400), Image.LANCZOS)
-        small.save(out / f"logo-{slug}-400.png")
-        previews.append(small)
-    sheet = Image.new("RGB", (848, 448), (24, 22, 28))
-    for i, preview in enumerate(previews):
-        sheet.paste(preview, (16 + i * 416, 24))
-    sheet.save(out / "logo-compare.png")
+    image = logo("MALI" + APOSTROPHE + "S", "TAVERN")
+    image.save(out / "logo-malis-tavern-1024.png")
+    image.resize((512, 512), Image.LANCZOS).save(out / "logo-malis-tavern-512.png")
+    image.resize((400, 400), Image.LANCZOS).save(out / "logo-malis-tavern-400.png")
 
 
 if __name__ == "__main__":

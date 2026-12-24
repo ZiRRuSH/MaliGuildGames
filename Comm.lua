@@ -4,7 +4,7 @@ local comm = {}
 ns.comm = comm
 
 comm.PREFIX = "MaliGG"
-comm.PROTOCOL = 2
+comm.PROTOCOL = 3
 
 -- Mirrors the server's documented per-prefix bucket so we never trip it.
 local BUCKET_MAX = 10
@@ -19,6 +19,7 @@ comm.MAX_LENGTH = MAX_LENGTH
 local SUCCESS, GENERAL_ERROR = 0, 9
 local THROTTLED = { [3] = true, [8] = true }
 local LOCKDOWN = 11
+local OFFLINE = 12
 
 local resultNames = { [0] = "Success" }
 do
@@ -181,8 +182,14 @@ local function Drain()
         if not exempt then
             tokens = tokens - 1
         end
+        if item.chatType == "WHISPER" and item.target then
+            comm.whispered[item.target:lower()] = now
+        end
         comm.Log(string.format("Sent %s via %s%s: %s", item.kind, item.chatType,
             item.target and (" to " .. item.target) or "", comm.ResultName(code)))
+        if code == OFFLINE and item.target and comm.Gone then
+            comm.Gone(item.target)
+        end
         Finish(item, code, err)
     end
     driver:Hide()
@@ -192,6 +199,9 @@ driver:SetScript("OnUpdate", Drain)
 -- Chat is "low": game messages queue ahead of it, so a burst of chatter can
 -- never hold up a move, and only a few chat lines may wait at once.
 function comm.Send(kind, chatType, target, fields, done, options)
+    if chatType == "WHISPER" and ns.ConjuredAs and ns.ConjuredAs(target) then
+        return false
+    end
     local low = options and options.low
     local waitingChat = 0
     for _, item in ipairs(queue) do
@@ -250,6 +260,9 @@ function comm.Status()
 end
 
 local handlers = {}
+-- When each player was last whispered, so the game's "no player named" line
+-- for one of ours can be kept out of chat.
+comm.whispered = {}
 -- When each guildmate was last heard from, so a stale roster can't drop someone mid-game.
 comm.heard = {}
 
@@ -276,7 +289,6 @@ listener:SetScript("OnEvent", function(_, _, prefix, text, channel, sender)
     if not sender or ns.IsMe(sender) then
         return
     end
-    comm.heard[sender:lower()] = GetTime()
     local parts = Split(text)
     local protocol, kind = tonumber(parts[1]), parts[2]
     if not protocol or not kind then
@@ -287,6 +299,11 @@ listener:SetScript("OnEvent", function(_, _, prefix, text, channel, sender)
         comm.Log("Ignored " .. kind .. " from " .. sender .. " (protocol " .. protocol .. ")")
         return
     end
+    if comm.Allow and not comm.Allow(sender, kind, channel) then
+        comm.Log("Ignored " .. kind .. " from " .. sender .. ": not at a table with you")
+        return
+    end
+    comm.heard[sender:lower()] = GetTime()
     if comm.Heard then
         comm.Heard(sender, channel, kind)
     end

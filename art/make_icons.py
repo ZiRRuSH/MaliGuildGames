@@ -4,7 +4,7 @@ Drawn on a 256 grid at 4x supersampling, then scaled down so edges stay smooth.
 WoW tints them in-game with SetVertexColor.
 """
 import math, os, sys
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 SCALE = 4
 SIZE = 256 * SCALE
@@ -192,16 +192,6 @@ def _(d):
     stroke(d, [(92, 172), (72, 212), (128, 172)] + arc_points(180, 120, 52, 90, -90, 20)
            + arc_points(76, 120, 52, 270, 90, 20), closed=True)
 
-@icon("game-four")
-def _(d):
-    rounded_rect(d, 36, 44, 220, 188, 14)
-    for x in (84, 128, 172):
-        for y in (92, 142):
-            fill_circle(d, x, y, 20)
-    stroke(d, [(60, 188), (44, 220)])
-    stroke(d, [(196, 188), (212, 220)])
-
-
 @icon("resize")
 def _(d):
     stroke(d, [(212, 92), (92, 212)])
@@ -231,20 +221,6 @@ def _(d):
     fill_circle(d, 116, 94, 11)
 
 
-@icon("game-checkers")
-def _(d):
-    # A crowned checker seen from above, like the king piece.
-    stroke(d, arc_points(128, 128, 98, 0, 360, 64), closed=True)
-    stroke(d, [(80, 154), (72, 98), (104, 124), (128, 82), (152, 124), (184, 98), (176, 154)], closed=True, width=16)
-
-@icon("game-greedle")
-def _(d):
-    # A die showing three.
-    rounded_rect(d, 48, 48, 208, 208, 30)
-    for x, y in ((92, 92), (128, 128), (164, 164)):
-        fill_circle(d, x, y, 15)
-
-
 @icon("game-darts")
 def _(d):
     # A dartboard with a dart stuck just off the bull.
@@ -254,18 +230,6 @@ def _(d):
     stroke(d, [(126, 130), (204, 52)], width=16)
     d.polygon([P(204, 52), P(236, 44), P(214, 70)], fill=255)
     d.polygon([P(204, 52), P(212, 20), P(186, 42)], fill=255)
-
-
-@icon("game-kablammo")
-def _(d):
-    # A round bomb with a lit fuse over a target grid.
-    for i in range(1, 4):
-        stroke(d, [(40 + i * 44, 40), (40 + i * 44, 216)], width=8)
-        stroke(d, [(40, 40 + i * 44), (216, 40 + i * 44)], width=8)
-    fill_circle(d, 128, 140, 62)
-    d.polygon([P(150, 62), P(178, 62), P(178, 88), P(150, 88)], fill=255)
-    stroke(d, [(164, 64), (196, 30)], width=12)
-    fill_circle(d, 202, 24, 12)
 
 
 @icon("game-holdem")
@@ -294,6 +258,86 @@ def _(d):
         r = 15
         d.ellipse([at(cx - r, cy - r)[0], at(cx - r, cy - r)[1], at(cx + r, cy + r)[0], at(cx + r, cy + r)[1]], fill=255)
     d.polygon([at(0, 6), at(10, 28), at(-10, 28)], fill=255)
+
+
+@icon("game-spades")
+def _(d):
+    # One big spade, drawn as an outline so it reads apart from Hold'em's cards.
+    def spade(scale, fill):
+        def at(x, y):
+            return P(128 + x * scale, 118 + y * scale)
+        top = [(0, -92), (70, -14), (78, 18), (60, 44), (30, 50), (0, 32), (-30, 50), (-60, 44), (-78, 18), (-70, -14)]
+        d.polygon([at(x, y) for x, y in top], fill=fill)
+        for side in (-1, 1):
+            cx, cy, r = 42 * side, 18, 40
+            x0, y0 = at(cx - r, cy - r)
+            x1, y1 = at(cx + r, cy + r)
+            d.ellipse([x0, y0, x1, y1], fill=fill)
+    spade(1, 255)
+    spade(0.72, 0)
+    d.polygon([P(128, 140), P(162, 212), P(94, 212)], fill=255)
+    d.polygon([P(128, 166), P(144, 196), P(112, 196)], fill=0)
+
+
+@icon("game-hearts")
+def _(d):
+    # One big heart, drawn as an outline to sit beside Spades.
+    def heart(scale, fill):
+        def at(x, y):
+            return P(128 + x * scale, 128 + y * scale)
+        for side in (-1, 1):
+            cx, cy, r = 46 * side, -30, 50
+            x0, y0 = at(cx - r, cy - r)
+            x1, y1 = at(cx + r, cy + r)
+            d.ellipse([x0, y0, x1, y1], fill=fill)
+        d.polygon([at(-93, -14), at(93, -14), at(0, 94)], fill=fill)
+    heart(1, 255)
+    heart(0.7, 0)
+
+
+@icon("game-31")
+def _(d):
+    # A card with 31 on it.
+    rounded_rect(d, 58, 30, 198, 226, 18)
+    three = arc_points(110, 102, 24, -150, 90, 16) + arc_points(110, 150, 24, -90, 150, 16)
+    stroke(d, three, width=14)
+    stroke(d, [(146, 94), (162, 80), (162, 176)], width=14)
+
+
+@icon("game-billiards")
+def _(d):
+    # A ball with the 8 in its spot.
+    stroke(d, arc_points(128, 128, 96, 0, 360, 72), closed=True, width=16)
+    stroke(d, arc_points(128, 128, 46, 0, 360, 48), closed=True, width=12)
+    stroke(d, arc_points(128, 110, 13, 0, 360, 24), closed=True, width=9)
+    stroke(d, arc_points(128, 143, 16, 0, 360, 24), closed=True, width=9)
+
+
+def suit(d, kind):
+    """Card suits, solid, for inline text like "A" + spade."""
+    def blob(cx, cy, r):
+        d.ellipse([P(cx - r, cy - r)[0], P(cx - r, cy - r)[1], P(cx + r, cy + r)[0], P(cx + r, cy + r)[1]], fill=255)
+    if kind == "d":
+        d.polygon([P(128, 22), P(208, 128), P(128, 234), P(48, 128)], fill=255)
+    elif kind == "h":
+        blob(84, 92, 58)
+        blob(172, 92, 58)
+        d.polygon([P(30, 112), P(226, 112), P(128, 230)], fill=255)
+    elif kind == "s":
+        blob(84, 146, 54)
+        blob(172, 146, 54)
+        d.polygon([P(128, 20), P(222, 140), P(34, 140)], fill=255)
+        d.polygon([P(128, 150), P(164, 236), P(92, 236)], fill=255)
+    else:
+        blob(128, 76, 52)
+        blob(76, 150, 52)
+        blob(180, 150, 52)
+        blob(128, 132, 34)
+        d.polygon([P(128, 140), P(164, 236), P(92, 236)], fill=255)
+
+
+for _kind in "shdc":
+    icon("suit-" + _kind)(lambda d, k=_kind: suit(d, k))
 
 
 def star_points(cx=128, cy=134, outer=100, inner=42):
@@ -335,17 +379,71 @@ def _(d):
         d.polygon([P(x, y), P(x + 72 * dx, y), P(x, y + 72 * dy)], fill=255)
 
 
-@icon("frame-die")
+# Broken suits: the game's heart and spade outlines split along a zigzag crack.
+# Each half is closed by its own thinner zigzag edge, and the halves part a little.
+
+HEART_CRACK = [(128, 20), (128, 82), (114, 108), (140, 136), (116, 166), (134, 196), (128, 214), (128, 252)]
+SPADE_CRACK = [(10, 50), (58, 62), (94, 74), (100, 108), (140, 112), (150, 146), (198, 160), (250, 172)]
+
+
+def band(size, crack, width):
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+    w = width * SCALE
+    draw.line([P(*p) for p in crack], fill=255, width=w, joint="curve")
+    for x, y in crack:
+        cx, cy = P(x, y)
+        draw.ellipse([cx - w / 2, cy - w / 2, cx + w / 2, cy + w / 2], fill=255)
+    return mask
+
+
+def side(size, crack, corners):
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).polygon([P(*p) for p in crack + corners], fill=255)
+    return mask
+
+
+def shifted(mask, dx, dy):
+    return ImageChops.offset(mask, round(dx * SCALE), round(dy * SCALE))
+
+
+def cracked(name, crack, seed, edge=5, gap=5):
+    ring, draw = canvas()
+    ICONS[name](draw)
+    solid = ring.copy()
+    ImageDraw.floodfill(solid, P(*seed), 255)
+    edges = ImageChops.multiply(band(ring.size, crack, gap + 2 * edge), solid)
+    return ImageChops.subtract(ImageChops.lighter(ring, edges), band(ring.size, crack, gap))
+
+
+@icon("heart-broken")
 def _(d):
-    # Hugs a die from the dice sets, which are rounded squares.
-    rounded_rect(d, 12, 12, 244, 244, 50)
+    shape = cracked("game-hearts", HEART_CRACK, (90, 110))
+    left = ImageChops.multiply(shape, side(shape.size, HEART_CRACK, [(0, 252), (0, 20)]))
+    right = ImageChops.subtract(shape, left)
+    tip = P(128, 222)
+    left = shifted(left.rotate(5, center=tip, resample=Image.BICUBIC), -1, 0)
+    right = shifted(right.rotate(-5, center=tip, resample=Image.BICUBIC), 1, 0)
+    return ImageChops.lighter(left, right)
+
+
+@icon("spade-broken")
+def _(d):
+    shape = cracked("game-spades", SPADE_CRACK, (128, 120))
+    one = ImageChops.multiply(shape, side(shape.size, SPADE_CRACK, [(256, 0), (0, 0)]))
+    two = ImageChops.subtract(shape, one)
+    dx, dy = SPADE_CRACK[-1][0] - SPADE_CRACK[0][0], SPADE_CRACK[-1][1] - SPADE_CRACK[0][1]
+    length = math.hypot(dx, dy)
+    px, py = dy / length * 6, -dx / length * 6
+    return ImageChops.lighter(shifted(one, px, py), shifted(two, -px, -py))
+
 
 def main(out):
     os.makedirs(out, exist_ok=True)
     preview = Image.new("RGBA", (len(ICONS) * 72 + 8, 80), (14, 14, 18, 255))
     for index, (name, draw_fn) in enumerate(ICONS.items()):
         mask, draw = canvas()
-        draw_fn(draw)
+        mask = draw_fn(draw) or mask
         mask = mask.resize((64, 64), Image.LANCZOS)
         image = Image.new("RGBA", (64, 64), (255, 255, 255, 0))
         image.putalpha(mask)

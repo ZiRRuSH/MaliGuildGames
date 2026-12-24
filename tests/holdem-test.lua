@@ -2,7 +2,7 @@
 
 local ROOT = (arg and arg[0] and arg[0]:match("^(.-)tests[/\\]")) or ""
 local ns = { charDB = {} }
-for _, file in ipairs({ "Games.lua", "games/Holdem.lua", "games/HoldemCoach.lua", "games/HoldemBot.lua" }) do
+for _, file in ipairs({ "Games.lua", "games/Dealer.lua", "games/Holdem.lua", "games/HoldemCoach.lua", "games/HoldemBot.lua" }) do
     assert(loadfile(ROOT .. file))("MaliGuildGames", ns)
 end
 local H = ns.games.holdem
@@ -272,7 +272,7 @@ end)
 
 Test("each seat's cards are locked at the deal, and only those cards can be shown", function()
     local gns = { charDB = {} }
-    for _, file in ipairs({ "Games.lua", "games/Holdem.lua" }) do
+    for _, file in ipairs({ "Games.lua", "games/Dealer.lua", "games/Holdem.lua" }) do
         assert(loadfile(ROOT .. file))("MaliGuildGames", gns)
     end
     local G = gns.games.holdem

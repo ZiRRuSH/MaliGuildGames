@@ -58,7 +58,7 @@ style.presets = {
     { name = "Soulstone", colors = SOULSTONE },
     { name = "Mali", colors = MALI },
     Preset("Jazz 92", "#0c0018 #630066 #0095f2 #e700ff #73003d #00ffbb"),
-    Preset("Fel", "#080f0a #284a22 #8fe63a #d4f070 #1e3a12 #a6f08a"),
+    Preset("Eldritch", "#080f0a #284a22 #8fe63a #d4f070 #1e3a12 #a6f08a"),
     Preset("Terminal", "#040906 #1b3a22 #4cd97b #a6ffbf #10301a #7fe0a0"),
     Preset("Amber CRT", "#0b0803 #3d2a0e #ffb000 #ffd98a #3a2606 #ffc85c"),
     Preset("Rave 99", "#0a0614 #3b1a5a #ff3fa4 #3ff0ff #4a0f3a #c6ff3f"),
@@ -428,6 +428,19 @@ function style.SetText(fontString, text)
     fontString:SetText(text)
 end
 
+-- Text in the addon's own fonts outside the theme (Poppins on cards, plates and
+-- buttons) keeps the font it asked for, so it can be pushed through too.
+local own = Registry()
+
+function style.OwnFont(fontString, file, size, flags)
+    own[fontString] = { file, size, flags or "" }
+end
+
+local function Repush(fontString, info)
+    fontString:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", info[2], info[3])
+    if not fontString:SetFont(info[1], info[2], info[3]) then fontString:SetFontObject(GameFontHighlight) end
+end
+
 function style.RefreshFonts(force)
     for fontString, info in pairs(fonts) do
         if force and style.UseInter() then
@@ -435,6 +448,9 @@ function style.RefreshFonts(force)
             fontString:SetFont(original[1], math.floor(info.size * style.Scale() + 0.5), original[3] or "")
         end
         FontState(fontString, info)
+    end
+    if force then
+        for fontString, info in pairs(own) do Repush(fontString, info) end
     end
 end
 
@@ -466,7 +482,10 @@ end
 
 function style.Diagnose(print)
     local bad, total = 0, 0
-    for fontString in pairs(fonts) do
+    local all = {}
+    for fontString in pairs(fonts) do all[fontString] = true end
+    for fontString in pairs(own) do all[fontString] = true end
+    for fontString in pairs(all) do
         local text = fontString:GetText()
         if text and text ~= "" then
             total = total + 1

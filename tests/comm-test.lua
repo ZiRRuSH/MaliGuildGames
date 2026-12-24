@@ -21,7 +21,7 @@ local LATENCY = 0.05
 local STEP = 0.05
 
 local world = {
-    guild = {},
+    guilds = {},
 }
 
 local function After(delay, fn, owner)
@@ -64,8 +64,11 @@ local function Send(client, logged, prefix, text, chatType, target)
     client.sent[#client.sent + 1] = { text = text, chatType = chatType, target = target, at = now, logged = logged }
     local recipients = {}
     if chatType == "GUILD" then
+        if not client.guildName then
+            return 10
+        end
         for _, other in pairs(clients) do
-            if other.online then
+            if other.online and other.guildName == client.guildName then
                 recipients[#recipients + 1] = other
             end
         end
@@ -73,6 +76,9 @@ local function Send(client, logged, prefix, text, chatType, target)
         local other = clients[target]
         if not other or not other.online then
             client.badWhispers[#client.badWhispers + 1] = target
+            -- Like the game, a whisper to someone offline also prints a line in chat.
+            local line = string.format(client.base.ERR_CHAT_PLAYER_NOT_FOUND_S, tostring(target))
+            After(LATENCY, function() client:System(line) end, client)
             return 12
         end
         recipients[1] = other
@@ -147,15 +153,37 @@ local frameMethods = {
         if template then text.font = "Fonts\\FRIZQT__.TTF" end
         return text
     end,
-    CreateTexture = function(self) return NewFrame(self.client, "Texture", self) end,
+    CreateTexture = function(self, _, layer, _, sub)
+        local texture = NewFrame(self.client, "Texture", self)
+        texture.drawLayer, texture.subLevel = layer, sub
+        return texture
+    end,
     GetChildren = function(self) return table.unpack(self.children) end,
     GetRegions = function(self) return table.unpack(self.regions or {}) end,
     CreateMaskTexture = function(self) return NewFrame(self.client, "MaskTexture", self) end,
     SetSnapToPixelGrid = function(self, on) self.snap = on end,
     AddMaskTexture = function(self, mask) self.masks = self.masks or {} table.insert(self.masks, mask) end,
     GetParent = function(self) return self.parent end,
+    SetParent = function(self, parent)
+        local old = self.parent
+        local list = old and ((self.kind == "FontString" or self.kind == "Texture") and old.regions or old.children)
+        for i = #(list or {}), 1, -1 do if list[i] == self then table.remove(list, i) end end
+        self.parent = parent
+        if parent and parent.children then
+            if self.kind == "FontString" or self.kind == "Texture" then
+                parent.regions = parent.regions or {}
+                table.insert(parent.regions, self)
+            else
+                table.insert(parent.children, self)
+            end
+        end
+    end,
     GetName = function(self) return self.name end,
-    GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end,
+    GetPoint = function(self)
+        local p = self.points and self.points[1]
+        if p and p[1] ~= "ALL" then return p[1], p[2], p[3] or p[1], p[4] or 0, p[5] or 0 end
+        return "CENTER", nil, "CENTER", 0, 0
+    end,
     SetPoint = function(self, ...) self.points = self.points or {} table.insert(self.points, { ... }) end,
     ClearAllPoints = function(self) self.points = {} end,
     SetAllPoints = function(self, ...) self.points = { { "ALL", ... } } end,
@@ -169,18 +197,31 @@ local frameMethods = {
         if changed then RunScript(self, "OnSizeChanged", w, h) end
     end,
     SetWidth = function(self, w) self:SetSize(w, self.h or 22) end,
+    SetWordWrap = function(self, on) self.wordWrap = on end,
     SetHeight = function(self, h) self:SetSize(self.w or 100, h) end,
     SetScale = function(self, scale) self.scale = scale end,
     GetScale = function(self) return self.scale or 1 end,
     GetLeft = function() return 0 end,
     GetTop = function(self) return self.top or 800 end,
+    GetBottom = function(self) return (self.top or 800) - self:GetHeight() end,
     IsMouseOver = function(self) return self.mouseOver == true end,
     GetCenter = function() return 0, 0 end,
     GetStringWidth = function() return 80 end,
     GetStringHeight = function() return 14 end,
     GetEffectiveScale = function() return 1 end,
     GetFrameLevel = function(self) return self.level or (self.parent and self.parent.GetFrameLevel and self.parent:GetFrameLevel() + 1) or 1 end,
-    SetFrameLevel = function(self, level) self.level = level end,
+    -- As in the game, a frame's children move with it and keep their distance.
+    SetFrameLevel = function(self, level)
+        local delta = level - self:GetFrameLevel()
+        self.level = level
+        local function Shift(frame)
+            for _, child in ipairs(frame.children or {}) do
+                if child.level then child.level = child.level + delta end
+                Shift(child)
+            end
+        end
+        if delta ~= 0 then Shift(self) end
+    end,
     SetFrameStrata = function(self, strata) self.strata = strata end,
     GetFrameStrata = function(self) return self.strata or (self.parent and self.parent.GetFrameStrata and self.parent:GetFrameStrata()) or "MEDIUM" end,
     GetChecked = function(self) return self.checked end,
@@ -197,6 +238,11 @@ local frameMethods = {
     GetAlpha = function(self) return self.alpha or 1 end,
     SetColorTexture = function(self, r, g, b, a) self.color = { r, g, b, a } end,
     SetVertexColor = function(self, r, g, b, a) self.vertex = { r, g, b, a } end,
+    GetVertexColor = function(self)
+        local v = self.vertex or { 1, 1, 1, 1 }
+        return v[1], v[2], v[3], v[4] or 1
+    end,
+    SetBlendMode = function(self, mode) self.blend = mode end,
     SetTextColor = function(self, r, g, b) self.textColor = { r, g, b } end,
     GetMinMaxValues = function(self) return self.min or 0, self.max or 100 end,
     SetMinMaxValues = function(self, low, high) self.min, self.max = low, high end,
@@ -244,6 +290,10 @@ local function Client(name, options)
     local client = {
         name = name,
         full = name,
+        guildName = options.guild ~= false and (options.guildName or "Hearth & Halberd") or nil,
+        friendList = options.friends or {},
+        chatFilters = {},
+        systemShown = {},
         senderForm = options.senderForm or name,
         online = options.online ~= false,
         trial = options.trial,
@@ -279,6 +329,7 @@ local function Client(name, options)
             frame.name = name
             if name then rawset(env, name, frame) end
             if template then frame.font = "Fonts\\FRIZQT__.TTF" end
+            if template == "UICheckButtonTemplate" then frame.w, frame.h = 32, 32 end
             return frame
         end,
         UIParent = (function()
@@ -305,13 +356,19 @@ local function Client(name, options)
         hooksecurefunc = function() end,
         GetLocale = function() return "enUS" end,
         GetPhysicalScreenSize = function() return 1920, 1080 end,
-        IsMouseButtonDown = function() return false end,
+        IsMouseButtonDown = function() return client.mouseDown == true end,
         InCombatLockdown = function() return client.combat end,
         UnitRace = function(unit)
             if unit ~= "player" or client.race == false then return nil end
             return "Race", "Race", client.race or 1
         end,
         UnitSex = function(unit) return unit == "player" and (client.sex or 3) or 1 end,
+        PlaySoundFile = function(path, channel)
+            client.soundFiles = client.soundFiles or {}
+            table.insert(client.soundFiles, { path = path, channel = channel,
+                at = client.env and client.env.GetTime and client.env.GetTime() or 0 })
+            return true
+        end,
         PlaySound = function(id)
             client.sounds = (client.sounds or 0) + 1
             client.voiceLog = client.voiceLog or {}
@@ -324,7 +381,29 @@ local function Client(name, options)
         ChatFontNormal = {},
         GameFontHighlightSmall = {},
         ChatFrame_OpenChat = function(text) client.openedChat = text end,
-        C_FriendList = { IsIgnored = function(other) return client.ignored and client.ignored[other] or false end },
+        C_FriendList = {
+            IsIgnored = function(other) return client.ignored and client.ignored[other] or false end,
+            GetNumFriends = function() return #client.friendList end,
+            GetFriendInfoByIndex = function(i)
+                local friend = client.friendList[i]
+                if not friend then return nil end
+                local other = clients[friend]
+                if not other then
+                    for name, candidate in pairs(clients) do
+                        if name:find(friend .. " ", 1, true) == 1 then other = candidate end
+                    end
+                end
+                return { name = friend, connected = other ~= nil and other.online or false, className = "Mage" }
+            end,
+            ShowFriends = function()
+                After(0.1, function() Fire(client, "FRIENDLIST_UPDATE") end, client)
+            end,
+        },
+        ERR_CHAT_PLAYER_NOT_FOUND_S = "No player named '%s' is currently playing.",
+        ChatFrame_AddMessageEventFilter = function(event, filter)
+            client.chatFilters[event] = client.chatFilters[event] or {}
+            table.insert(client.chatFilters[event], filter)
+        end,
         C_Timer = { After = function(delay, fn) After(delay, fn, client) end },
         C_ChatInfo = {
             RegisterAddonMessagePrefix = function(prefix) client.prefixes[prefix] = true return 0 end,
@@ -339,8 +418,8 @@ local function Client(name, options)
             return "0.1-test8"
         end },
 
-        IsInGuild = function() return options.guild ~= false end,
-        GetGuildInfo = function() if options.guild ~= false then return options.guildName or "Hearth & Halberd" end end,
+        IsInGuild = function() return client.guildName ~= nil end,
+        GetGuildInfo = function() return client.guildName end,
         IsInInstance = function() return client.instance, client.instance and "party" or "none" end,
         IsTrialAccount = function() return client.trial and true or false end,
         IsVeteranTrialAccount = function() return false end,
@@ -350,9 +429,10 @@ local function Client(name, options)
         UnitClass = function() return "Mage", "MAGE" end,
         RAID_CLASS_COLORS = { MAGE = { r = 0.25, g = 0.78, b = 0.92 } },
         GetCursorPosition = function() return client.cursorX or 0, client.cursorY or 0 end,
-        GetNumGuildMembers = function() return #world.guild, 0, 0 end,
+        IsShiftKeyDown = function() return client.shift == true end,
+        GetNumGuildMembers = function() return client.guildName and #world.guilds[client.guildName] or 0, 0, 0 end,
         GetGuildRosterInfo = function(i)
-            local member = world.guild[i]
+            local member = world.guilds[client.guildName][i]
             local other = clients[member]
             return member, "", 0, 60, "", "", "", "", other ~= nil and other.online,
                 "", "MAGE", 0, false, false, 0, false, "Player-" .. member
@@ -372,7 +452,20 @@ local function Client(name, options)
     end
     client.ns = ns
     clients[client.full] = client
-    world.guild[#world.guild + 1] = name
+    if client.guildName then
+        world.guilds[client.guildName] = world.guilds[client.guildName] or {}
+        local members = world.guilds[client.guildName]
+        local known = false
+        for _, member in ipairs(members) do if member == name then known = true end end
+        if not known then members[#members + 1] = name end
+    end
+    -- A system line reaches the chat window unless an addon's filter hides it.
+    function client:System(line)
+        for _, filter in ipairs(self.chatFilters.CHAT_MSG_SYSTEM or {}) do
+            if filter(nil, "CHAT_MSG_SYSTEM", line) then return end
+        end
+        self.systemShown[#self.systemShown + 1] = line
+    end
     function client:Login()
         Fire(self, "ADDON_LOADED", "MaliGuildGames")
         Fire(self, "PLAYER_LOGIN")
@@ -396,7 +489,8 @@ local function Client(name, options)
     end
     function client:Button(text)
         for _, frame in ipairs(self.frames) do
-            if frame.kind == "Button" and frame.text == text and self:Visible(frame) then return frame end
+            local named = frame.text == text or (frame.label and frame.label.text == text)
+            if frame.kind == "Button" and named and self:Visible(frame) then return frame end
         end
     end
     function client:Text(pattern)
@@ -434,13 +528,15 @@ local function Run(seconds)
     local stop = now + seconds
     while now < stop do
         now = now + STEP
-        for i = #deliveries, 1, -1 do
-            local delivery = deliveries[i]
-            if delivery.at <= now then
-                table.remove(deliveries, i)
-                if delivery.to.prefixes[delivery.args[1]] then
-                    Fire(delivery.to, delivery.event, table.unpack(delivery.args))
-                end
+        -- Due messages arrive in the order they were sent, as one sender's do in the game.
+        local due, waiting = {}, {}
+        for _, delivery in ipairs(deliveries) do
+            if delivery.at <= now then due[#due + 1] = delivery else waiting[#waiting + 1] = delivery end
+        end
+        deliveries = waiting
+        for _, delivery in ipairs(due) do
+            if delivery.to.prefixes[delivery.args[1]] then
+                Fire(delivery.to, delivery.event, table.unpack(delivery.args))
             end
         end
         for _, client in pairs(clients) do
@@ -462,12 +558,15 @@ local function Reset()
     now = 0
     clients = {}
     deliveries = {}
-    world.guild = {}
+    world.guilds = {}
     world.drop = nil
 end
 
 local results = { passed = 0, failed = 0 }
+local ONLY = os.getenv("ONLY")
+
 local function Test(name, fn)
+    if ONLY and not name:find(ONLY, 1, true) then return end
     Reset()
     local ok, err = pcall(fn)
     if ok then
@@ -621,8 +720,8 @@ Test("ignores its own messages and unknown protocols", function()
     a:Login()
     b:Login()
     Run(10)
-    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "2:PING:5", "WHISPER", "Mali Gnosis")
-    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "3:PING:5", "WHISPER", "Bob")
+    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "3:PING:5", "WHISPER", "Mali Gnosis")
+    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "4:PING:5", "WHISPER", "Bob")
     Run(1)
     Check(a:Count("PONG") == 0, "answered its own or a future-protocol ping")
 end)
@@ -632,8 +731,8 @@ Test("a newer protocol in hello gets an update notice", function()
     Client("Bob"):Login()
     a:Login()
     Run(10)
-    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "2:HELLO:0.2", "GUILD", "Bob")
-    Check(a:Said("Bob has a newer Mali Guild Games"), "no update notice")
+    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "3:HELLO:0.2", "GUILD", "Bob")
+    Check(a:Said("Bob has a newer version of Mali's Tavern %("), "no update notice")
 end)
 
 Test("own hello is ignored and never whispered back", function()
@@ -703,6 +802,11 @@ Test("hyphenated surnames are kept whole", function()
     Check(a:Said("Pong from Rinnah Vale%-Dawn"), "no pong: " .. table.concat(a.out, " | "))
 end)
 
+-- The lobby opens on the room; these tests read the list's rows.
+local function ListView(...)
+    for _, client in ipairs({ ... }) do client.ns.db.lobbyView = "list" end
+end
+
 local function Pair()
     local a, b = Client("Mali Gnosis"), Client("Ithras Grimvalor")
     a:Login()
@@ -720,7 +824,7 @@ end
 
 Test("a new table shows up in everyone's lobby", function()
     local a, b = Pair()
-    Check(a.ns.tables.Create("four", true, true), "create failed")
+    Check(a.ns.tables.Create("chess", true, true), "create failed")
     Run(3)
     local t = a.ns.tables.Mine()
     local seen = b.ns.tables.Get(t.id)
@@ -731,7 +835,7 @@ end)
 
 Test("sitting fills the seat and the host starts the game", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     Check(not a.ns.tables.Start(), "started with an empty seat")
@@ -752,7 +856,7 @@ Test("two players racing for the last seat", function()
     local c = Client("Cara Wynd")
     c:Login()
     Run(10)
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     b.ns.tables.Sit(id, 2)
@@ -766,7 +870,7 @@ end)
 
 Test("private tables need an invite", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", false, true)
+    a.ns.tables.Create("chess", false, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     Check(not b.ns.tables.Sit(id, 0), "sat at a private table")
@@ -777,7 +881,7 @@ Test("private tables need an invite", function()
     Check(a.ns.tables.Invite("Ithras Grimvalor"), "invite refused")
     Run(1)
     Check(b.ns.tables.Incoming(), "no invite")
-    Check(b:Said("Mali Gnosis invites you to a game of Four in a Row"), "no invite notice")
+    Check(b:Said("Mali Gnosis invites you to a game of Chess"), "no invite notice")
     Check((b.sounds or 0) == 1, "no sound")
     b.ns.tables.AcceptInvite()
     Run(3)
@@ -789,14 +893,14 @@ Test("declined and busy invites", function()
     local c = Client("Cara Wynd")
     c:Login()
     Run(10)
-    a.ns.tables.Create("four", false, true)
+    a.ns.tables.Create("chess", false, true)
     Run(3)
     a.ns.tables.Invite("Ithras Grimvalor")
     Run(1)
     b.ns.tables.DeclineInvite()
     Run(1)
     Check(a:Said("Ithras Grimvalor declined your invite"), "no decline notice")
-    b.ns.tables.Create("four", true, true)
+    b.ns.tables.Create("chess", true, true)
     Run(3)
     a.ns.tables.Invite("Ithras Grimvalor")
     Run(1)
@@ -805,7 +909,7 @@ end)
 
 Test("an invite in combat waits, and invites expire", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", false, true)
+    a.ns.tables.Create("chess", false, true)
     Run(3)
     b.combat = true
     a.ns.tables.Invite("Ithras Grimvalor")
@@ -821,7 +925,7 @@ end)
 
 Test("watching", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     Check(b.ns.tables.Watch(id), "watch refused")
@@ -833,14 +937,14 @@ Test("watching", function()
     Run(3)
     Check(a.ns.tables.Mine().watcherCount == 0, "watcher not removed")
     a.ns.tables.Leave()
-    a.ns.tables.Create("four", true, false)
+    a.ns.tables.Create("chess", true, false)
     Run(3)
     Check(not b.ns.tables.Watch(a.ns.tables.Mine().id), "watched a no-watchers table")
 end)
 
 Test("leaving a seat, and the host closing the table", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     b.ns.tables.Sit(id, 0)
@@ -858,7 +962,7 @@ end)
 
 Test("the host reloading or going offline closes the table", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     a:Slash("debug hello")
@@ -869,7 +973,7 @@ Test("the host reloading or going offline closes the table", function()
     Check(not b.ns.tables.Get(id), "kept a table whose host never came back")
     world.drop = nil
     a.ns.tables.Leave()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     id = a.ns.tables.Mine().id
     b.ns.tables.Sit(id, 0)
@@ -886,7 +990,7 @@ end)
 
 Test("a seated guest going offline frees the seat", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     b.ns.tables.Sit(id, 0)
@@ -899,7 +1003,7 @@ end)
 
 Test("late arrivals see existing tables", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local c = Client("Cara Wynd")
     c:Login()
@@ -909,7 +1013,7 @@ end)
 
 Test("table announcements stay under the guild limit", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     a.sent = {}
@@ -934,8 +1038,8 @@ Test("hosts with the same first name show full names", function()
     local c = Client("Cara Wynd")
     a:Login() b:Login() c:Login()
     Run(10)
-    a.ns.tables.Create("four", true, true)
-    b.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
+    b.ns.tables.Create("chess", true, true)
     Run(3)
     local names = {}
     for _, t in pairs(c.ns.tables.All()) do names[#names + 1] = c.ns.tables.Name(t) end
@@ -966,6 +1070,7 @@ end)
 
 Test("lobby and table windows work end to end", function()
     local a, b = Pair()
+    ListView(a, b)
     a:Slash("")
     b:Slash("")
     Run(1)
@@ -987,32 +1092,33 @@ Test("lobby and table windows work end to end", function()
     Check(b:Text("Mali is thinking"), "guest didn't see the start")
     Check(a:Text("Your turn"), "host not told it's their turn")
     a:Button("Resign"):Click()
+    Run(1)
+    a:Button("Really resign?"):Click()
     Run(3)
     Check(b:Text("Mali resigned. You win!"), "guest didn't see the resign: " .. tostring(b:Text("resigned")))
     Check(a:Button("Rematch"), "no rematch button")
     Check(not b:Button("Leave seat"), "table window stayed up behind the game")
-    b.env.MaliGuildGamesGamefour:Hide()
+    b.env.MaliGuildGamesGamechess:Hide()
     b:Button("Leave seat"):Click()
     Run(3)
     Check(a:Text("Waiting for players"), "host not back to waiting")
     Check(not b:Text("You're in the lobby") and not b:Button("Flavor"), "the old footer is back")
 end)
 
-Test("invite from the player list and accept from the panel", function()
+Test("invite from the table window's Invite panel and accept from the invite box", function()
     local a, b = Pair()
-    a:Slash("")
-    a.ns.tables.Create("four", false, true)
+    a.ns.tables.Create("chess", false, true)
     Run(3)
-    local plus
-    for _, frame in ipairs(a.frames) do
-        if frame.kind == "Button" and frame.icon and a:Visible(frame) and frame.parent and frame.parent.player == "Ithras Grimvalor" then
-            plus = frame
-        end
-    end
-    Check(plus, "no invite button on Ithras's row")
-    plus:Click()
+    a.ns.tableWindow.invite:Click()
+    local panel = a.ns.tableWindow.invitePanel
+    Check(a:Visible(panel), "the Invite panel didn't open")
+    local row
+    for _, r in ipairs(panel.rows) do if r.player == "Ithras Grimvalor" and a:Visible(r) then row = r end end
+    Check(row, "Ithras isn't offered in the Invite panel")
+    row.button:Click()
+    Check(row.button.label.text == "Invited" and not row.button:IsEnabled(), "the row didn't say Invited")
     Run(1)
-    Check(b:Text("invites you to a game of Four in a Row"), "no invite panel")
+    Check(b:Text("invites you to a game of Chess"), "no invite panel")
     b:Button("Accept"):Click()
     Run(3)
     Check(b:Text("Waiting for Mali to start"), "not seated via the panel")
@@ -1035,16 +1141,11 @@ end
 Test("the clicked window sits wholly above the other", function()
     local a = Pair()
     a:Slash("")
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(1)
     local lobby = a.ns.lobbyWindow
-    local tableWindow
-    for _, f in ipairs(a.frames) do
-        if f.parent == a.base.UIParent and f ~= lobby and f.kind == "Frame" and a:Visible(f) and #f.children > 8 then
-            tableWindow = f
-        end
-    end
-    Check(tableWindow, "no table window")
+    local tableWindow = a.ns.tableWindow
+    Check(tableWindow and a:Visible(tableWindow), "no table window")
     local ok, low, high = Above(tableWindow, lobby)
     Check(ok, "table window not above lobby: " .. low .. " vs " .. high)
     for _, hook in ipairs(lobby.hooks.OnMouseDown or {}) do hook(lobby) end
@@ -1083,7 +1184,7 @@ Test("table chat stays at the table", function()
     local c, d = Client("Cara Wynd"), Client("Dorn Ash")
     c:Login() d:Login()
     Run(10)
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     b.ns.tables.Sit(id, 0)
@@ -1100,6 +1201,41 @@ Test("table chat stays at the table", function()
     Check(not b.ns.chat.Send("table", "anyone?"), "sent table chat with no table")
 end)
 
+Test("table chat goes only to the people at the table, by whisper", function()
+    local a, b = Pair()
+    local c, d = Client("Kesh Ironvow"), Client("Lyra Fenwick")
+    c:Login()
+    d:Login()
+    Run(10)
+    Check(a.ns.tables.Create("holdem", true, true), "no table")
+    Run(2)
+    local id = a.ns.tables.Mine().id
+    Check(b.ns.tables.Sit(id, 2), "b didn't sit")
+    Run(3)
+    Check(d.ns.tables.Watch(id), "d didn't watch")
+    Run(3)
+    local before = #a.sent
+    a.ns.chat.Send("table", "between us")
+    Run(3)
+    Check(Lines(b, "table"):find("between us", 1, true), "the seated player didn't hear it")
+    Check(Lines(d, "table"):find("between us", 1, true), "the watching guildmate didn't hear it")
+    local whispers = {}
+    for i = before + 1, #a.sent do
+        local message = a.sent[i]
+        if message.text:find("TCHAT", 1, true) then
+            Check(message.chatType == "WHISPER", "table chat went out on " .. message.chatType)
+            whispers[message.target] = true
+        end
+    end
+    Check(whispers["Ithras Grimvalor"] and whispers["Lyra Fenwick"] and not whispers["Kesh Ironvow"],
+        "the whispers didn't go to exactly the table")
+    Check(not Lines(c, "table"):find("between us", 1, true), "a guildmate away from the table saw it")
+    b.ns.chat.Send("table", "right back")
+    Run(3)
+    Check(Lines(a, "table"):find("right back", 1, true) and Lines(d, "table"):find("right back", 1, true),
+        "a guest's chat didn't reach the host and the watcher")
+end)
+
 Test("ignored players stay quiet", function()
     local a, b = Pair()
     b.ignored = { ["Mali Gnosis"] = true }
@@ -1110,7 +1246,7 @@ end)
 
 Test("chat can't inject UI codes, and long lines are trimmed", function()
     local a, b = Pair()
-    Fire(b, "CHAT_MSG_ADDON", "MaliGG", "2:CHAT:x1:|cffff0000red|r and |Hitem:1|h[x]|h || done", "GUILD", "Mali Gnosis")
+    Fire(b, "CHAT_MSG_ADDON", "MaliGG", "3:CHAT:x1:|cffff0000red|r and |Hitem:1|h[x]|h || done", "GUILD", "Mali Gnosis")
     local line = Lines(b, "lobby")
     Check(not line:find("|cffff0000") and not line:find("|H"), "escape codes got through: " .. line)
     Check(line:find("|| done"), "literal pipe lost: " .. line)
@@ -1142,7 +1278,7 @@ Test("typing in the lobby and table chat boxes", function()
     Run(1)
     Check(b:Heard("o/ evening"), "Ithras's lobby log didn't show it")
     Check(input:GetText() == "", "box not cleared")
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     b.ns.tables.Sit(a.ns.tables.Mine().id, 0)
     Run(3)
@@ -1161,7 +1297,7 @@ end)
 
 local function Game()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     b.ns.tables.Sit(id, 0)
@@ -1173,13 +1309,21 @@ end
 
 local function Board(client)
     local match = client.ns.match.Current()
-    return match and client.ns.games.four.Save(match.state)
+    return match and client.ns.games.chess.Save(match.state)
 end
 
-local function Moves(a, b, columns)
-    for i, column in ipairs(columns) do
+-- The quickest win for the first player: white mates on the seventh move.
+local MATE = { "e2e4", "e7e5", "d1h5", "b8c6", "f1c4", "g8f6", "h5f7" }
+local OPENING = { "e2e4", "e7e5", "g1f3", "b8c6" }
+
+local function Line(list, first, last)
+    return { (table.unpack or unpack)(list, first, last or #list) }
+end
+
+local function Moves(a, b, moves)
+    for i, move in ipairs(moves) do
         local mover = (i % 2 == 1) and a or b
-        Check(mover.ns.match.Play(tostring(column)), "move " .. i .. " (column " .. column .. ") refused")
+        Check(mover.ns.match.Play(move), "move " .. i .. " (" .. move .. ") refused")
         Run(1)
     end
 end
@@ -1187,8 +1331,8 @@ end
 Test("a full game: both boards agree and the winner is shown", function()
     local a, b = Game()
     Check(b.ns.match.Current() and b.ns.match.Current().first == 1, "guest has no game")
-    Check(not b.ns.match.Play("1"), "guest moved out of turn")
-    Moves(a, b, { 1, 2, 1, 2, 1, 2, 1 })
+    Check(not b.ns.match.Play("e7e5"), "guest moved out of turn")
+    Moves(a, b, MATE)
     Check(Board(a) == Board(b), "boards differ")
     Check(a.ns.match.Current().result.winner == 1 and b.ns.match.Current().result.winner == 1, "no winner")
     Check(a.ns.tables.Mine().state == "full", "table still playing")
@@ -1198,11 +1342,11 @@ end)
 
 Test("rematch alternates who goes first", function()
     local a, b = Game()
-    Moves(a, b, { 1, 2, 1, 2, 1, 2, 1 })
+    Moves(a, b, MATE)
     Check(a.ns.tables.Start(), "rematch refused")
     Run(2)
     Check(a.ns.match.Current().first == 2 and b.ns.match.Current().first == 2, "seat 2 should start game 2")
-    Check(not a.ns.match.Play("4") and b.ns.match.Play("4"), "wrong player moved first")
+    Check(not a.ns.match.Play("e2e4") and b.ns.match.Play("e2e4"), "wrong player moved first")
 end)
 
 Test("watchers see every move", function()
@@ -1212,7 +1356,7 @@ Test("watchers see every move", function()
     Run(10)
     d.ns.tables.Watch(id)
     Run(8)
-    Moves(a, b, { 3, 3, 4 })
+    Moves(a, b, Line(OPENING, 1, 3))
     Check(Board(d) == Board(a), "watcher board differs: " .. tostring(Board(d)))
 end)
 
@@ -1222,38 +1366,54 @@ Test("a lost move is sent again", function()
     world.drop = function(text, to)
         if to == b and text:find(":MOVE:") and dropped < 2 then dropped = dropped + 1 return true end
     end
-    a.ns.match.Play("4")
+    a.ns.match.Play("e2e4")
     Run(1)
     Check(b.ns.match.Current().seq == 0, "the drop didn't happen")
     Run(4)
     Check(Board(a) == Board(b), "resend didn't arrive")
-    Check(not a.ns.match.Current().pending, "still waiting for an ack")
+    Check(#(a.ns.match.Current().pending or {}) == 0, "still waiting for an ack")
+end)
+
+Test("a guest's lost winning move is sent again, so the host sees the game end", function()
+    local a, b = Game()
+    local FOOL = { "f2f3", "e7e5", "g2g4", "d8h4" }
+    local dropping = true
+    world.drop = function(text, to)
+        return dropping and to == a and text:find(":MOVE:") and text:find("d8h4", 1, true) and true or false
+    end
+    Moves(a, b, Line(FOOL, 1, 3))
+    Check(b.ns.match.Play("d8h4"), "the winning move was refused")
+    Run(1)
+    dropping = false
+    Check(not a.ns.match.Current().result, "the drop didn't happen")
+    Run(6)
+    Check(a.ns.match.Current().result and a.ns.match.Current().result.winner == 2, "the host never saw the end")
 end)
 
 Test("a duplicated move is applied once", function()
     local a, b = Game()
-    a.ns.match.Play("4")
+    a.ns.match.Play("e2e4")
     Run(1)
     for _, message in ipairs(a.sent) do
         if message.text:find(":MOVE:") then
             Fire(b, "CHAT_MSG_ADDON", "MaliGG", message.text, "GUILD", "Mali Gnosis")
         end
     end
-    Check(b.ns.match.Current().state.moves == 1, "applied twice")
+    Check(#b.ns.match.Current().state.moves == 1, "applied twice")
 end)
 
 Test("forged and out-of-turn moves are ignored", function()
     local a, b, id = Game()
-    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "2:MOVE:" .. id .. ":1:1:2:4:0000", "GUILD", "Ithras Grimvalor")
-    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "2:MOVE:" .. id .. ":1:1:1:4:0000", "GUILD", "Ithras Grimvalor")
-    Check(a.ns.match.Current().state.moves == 0, "host applied a bad move")
+    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "3:MOVE:" .. id .. ":1:1:2:e2e4:0000", "GUILD", "Ithras Grimvalor")
+    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "3:MOVE:" .. id .. ":1:1:1:e2e4:0000", "GUILD", "Ithras Grimvalor")
+    Check(#a.ns.match.Current().state.moves == 0, "host applied a bad move")
 end)
 
 Test("boards that disagree resync from the host", function()
     local a, b = Game()
-    Moves(a, b, { 4, 4 })
-    b.ns.match.Current().state.cells[1] = 2
-    a.ns.match.Play("5")
+    Moves(a, b, Line(OPENING, 1, 2))
+    b.ns.games.chess.Apply(b.ns.match.Current().state, nil, "a2a3")
+    a.ns.match.Play("g1f3")
     Run(8)
     Check(Board(a) == Board(b), "still out of sync: " .. Board(a) .. " vs " .. Board(b))
 end)
@@ -1277,20 +1437,20 @@ end)
 
 Test("a guest who reloads mid-game keeps the seat and the game", function()
     local a, b, id = Game()
-    Moves(a, b, { 4, 4, 5 })
+    Moves(a, b, Line(OPENING, 1, 3))
     local b2 = Client("Ithras Grimvalor")
     b2:Login()
     Run(10)
     Check(a.ns.tables.SeatOf(a.ns.tables.Mine(), "Ithras Grimvalor"), "seat freed on reload")
     Check(Board(b2) == Board(a), "game not restored: " .. tostring(Board(b2)))
-    Check(b2.ns.match.Play("5"), "can't continue after reload")
+    Check(b2.ns.match.Play("b8c6"), "can't continue after reload")
     Run(1)
     Check(Board(a) == Board(b2), "boards differ after continuing")
 end)
 
 Test("a host who reloads mid-game brings the table and game back", function()
     local a, b, id = Game()
-    Moves(a, b, { 4, 4 })
+    Moves(a, b, Line(OPENING, 1, 2))
     local saved = a.env.MaliGuildGamesCharDB
     local a2 = Client("Mali Gnosis")
     a2.env.MaliGuildGamesCharDB = saved
@@ -1299,27 +1459,9 @@ Test("a host who reloads mid-game brings the table and game back", function()
     Check(a2.ns.tables.Mine() and a2.ns.tables.Mine().id == id, "table not restored")
     Check(b.ns.tables.Get(id), "guest lost the table during the reload")
     Check(Board(a2) == Board(b), "game not restored: " .. tostring(Board(a2)) .. " vs " .. tostring(Board(b)))
-    Check(a2.ns.match.Play("3"), "host can't continue")
+    Check(a2.ns.match.Play("g1f3"), "host can't continue")
     Run(1)
     Check(Board(a2) == Board(b), "boards differ after continuing")
-end)
-
-Test("playing by clicking the board", function()
-    local a, b = Game()
-    a:Slash("")
-    Run(1)
-    local column
-    for _, f in ipairs(a.frames) do
-        if f.column == 4 and a:Visible(f) then column = f end
-    end
-    Check(column, "no column button")
-    column:Click()
-    Run(1)
-    Check(b.ns.match.Current().state.moves == 1, "click didn't play")
-    Check(b:Text("Your turn"), "guest status wrong")
-    Check(a:Text("Ithras is thinking"), "host status wrong")
-    column:Click()
-    Check(a.ns.match.Current().state.moves == 1, "played out of turn by clicking")
 end)
 
 local function Find(client, test)
@@ -1338,6 +1480,7 @@ end
 
 Test("dragging the lobby bigger makes room for more rows, and the size is kept", function()
     local a = Pair()
+    ListView(a)
     a:Slash("")
     local lobby = a.ns.lobbyWindow
     local before = VisibleRows(a)
@@ -1351,6 +1494,166 @@ Test("dragging the lobby bigger makes room for more rows, and the size is kept",
     Check(lobby:GetWidth() >= 620 and lobby:GetHeight() >= 460, "shrank below the minimum")
 end)
 
+Test("the lobby's grip sizes it from where you press, with no jump, however full it is", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a:Slash("debug conjure")
+    for _, game in ipairs({ "chess", "darts", "holdem", "billiards", "hearts" }) do a:Slash("debug conjure " .. game) end
+    a:Slash("debug conjure players 20")
+    a.ns.ToggleLobby()
+    local lobby = a.ns.lobbyWindow
+    lobby:SetSize(800, 600)
+    Run(0.5)
+    lobby.top = 900
+    a.cursorX, a.cursorY = 798, 302
+    a.mouseDown = true
+    lobby.grip.scripts.OnMouseDown(lobby.grip, "LeftButton")
+    local p = lobby.points[1]
+    Check(p[1] == "TOPLEFT" and p[3] == "BOTTOMLEFT" and p[4] == 0 and p[5] == 900, "the window didn't keep its corner")
+    for _ = 1, 5 do Run(0.05) end
+    Check(lobby:GetWidth() == 800 and lobby:GetHeight() == 600, "the window jumped on the click: "
+        .. lobby:GetWidth() .. "x" .. lobby:GetHeight())
+    a.cursorX, a.cursorY = 898, 252
+    Run(0.05)
+    Check(lobby:GetWidth() == 900 and lobby:GetHeight() == 650, "the size doesn't follow the mouse: "
+        .. lobby:GetWidth() .. "x" .. lobby:GetHeight())
+    a.cursorX, a.cursorY = 5000, -5000
+    Run(0.05)
+    Check(lobby:GetWidth() == 1500 and lobby:GetHeight() == 900, "the size went past its limit or the screen: "
+        .. lobby:GetWidth() .. "x" .. lobby:GetHeight())
+    a.cursorX, a.cursorY = -5000, 5000
+    Run(0.05)
+    Check(lobby:GetWidth() == 760 and lobby:GetHeight() == 560, "the size went under its minimum")
+    a.cursorX, a.cursorY = 898, 252
+    a.mouseDown = false
+    lobby.grip.scripts.OnMouseUp(lobby.grip)
+    Check(lobby.grip.scripts.OnUpdate == nil, "still sizing after letting go")
+    local saved, point = a.env.MaliGuildGamesCharDB.sizes.lobby, a.env.MaliGuildGamesCharDB.lobbyPoint
+    Check(saved[1] == 900 and saved[2] == 650, "the new size wasn't kept")
+    Check(point and point[1] == "TOPLEFT" and point[2] == "BOTTOMLEFT" and point[4] == 900, "the window's place wasn't kept")
+    a.cursorX, a.cursorY = 0, 0
+    Run(0.2)
+    Check(lobby:GetWidth() == 900, "the size still follows the mouse after letting go")
+    lobby.grip.scripts.OnMouseDown(lobby.grip, "RightButton")
+    Check(lobby.grip.scripts.OnUpdate == nil, "a right click sizes the window")
+    a.mouseDown = true
+    lobby.grip.scripts.OnMouseDown(lobby.grip, "LeftButton")
+    lobby:Hide()
+    lobby.grip.scripts.OnHide(lobby.grip)
+    Check(lobby.grip.drag == nil and lobby.grip.scripts.OnUpdate == nil, "closing the window mid-drag left it sizing")
+    lobby:Show()
+    lobby.grip.scripts.OnMouseDown(lobby.grip, "LeftButton")
+    a.mouseDown = false
+    a.cursorX, a.cursorY = 1200, 100
+    Run(0.1)
+    Check(lobby.grip.drag == nil and lobby:GetWidth() == 900, "the window followed the mouse after the button came up")
+end)
+
+Test("lobby: pointers in the room's colour show how many tables are out of view, and scroll to them", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.db.lobbyRoom = "felden"
+    a:Slash("debug conjure")
+    for _, game in ipairs({ "chess", "darts", "holdem", "billiards", "hearts" }) do a:Slash("debug conjure " .. game) end
+    a:Slash("debug conjure players 20")
+    a.ns.ToggleLobby()
+    local lobby = a.ns.lobbyWindow
+    lobby:SetSize(900, 640)
+    Run(0.5)
+    local total = 0
+    for _ in pairs(a.ns.tables.All()) do total = total + 1 end
+    local room = lobby.room
+    local shown = room.columns * room.rows
+    Check(total > shown, "the test lobby doesn't overflow")
+    local up, down = lobby.moreUp, lobby.moreDown
+    Check(not a:Visible(up) and a:Visible(down) and down.text.text == (total - shown) .. " more",
+        "the pointers at the top: " .. tostring(down.text.text))
+    local accent = a.ns.cards.RoomAccent("felden")
+    Check(math.abs(down.edge.pieces[1].vertex[2] - accent[2]) < 0.01, "the pill isn't in the room's colour")
+    local first = down.chevron.points[1][3]
+    Run(0.3)
+    Check(down.chevron.points[1][3] ~= first, "the chevron doesn't bob")
+    down:Click()
+    Run(0.1)
+    Check(room.offset == 1 and a:Visible(up) and up.text.text == room.columns .. " more", "the pill didn't scroll a row")
+    Check(not a:Visible(down) or down.text.text == (total - shown - room.columns) .. " more", "the count below didn't drop")
+    up:Click()
+    Run(0.1)
+    Check(room.offset == 0 and not a:Visible(up), "the top pill didn't scroll back")
+    local top = up.points[1]
+    local bottom = down.points[1]
+    Check(-top[5] < 102 and -top[5] > 52, "the top pill isn't between the bar and the tables")
+    local bar = lobby.bar.points[1]
+    Check(top[4] + up:GetWidth() / 2 <= bar[4] - lobby.bar:GetWidth(), "the top pill runs under the bar")
+    lobby:SetSize(760, 640)
+    Run(0.2)
+    down:Click()
+    Run(0.1)
+    top, bar = up.points[1], lobby.bar.points[1]
+    Check(a:Visible(up) and top[4] + up:GetWidth() / 2 <= bar[4] - lobby.bar:GetWidth(),
+        "at its narrowest the top pill runs under the bar")
+    up:Click()
+    lobby:SetSize(900, 640)
+    Run(0.2)
+    Check(-bottom[5] > 102 + room.rows * 190, "the bottom pill covers the last row of tables")
+
+    a.ns.db.lobbyView = "list"
+    lobby:Layout()
+    Run(0.1)
+    Check(a:Visible(down) and not a:Visible(up), "no pointer in the list view")
+    down:Click()
+    Run(0.1)
+    Check(a:Visible(up) and up.text.text == "1 more", "the list didn't scroll a row: " .. tostring(up.text.text))
+
+    local players = lobby.morePlayers
+    Check(a:Visible(players), "no pointer for the players out of view")
+    local function FirstPlayer()
+        for _, f in ipairs(a.frames) do
+            if f.heading and f.status and a:Visible(f) then
+                return tostring(f.player) .. "/" .. tostring(f.heading.shown and f.heading.text)
+            end
+        end
+    end
+    local before = FirstPlayer()
+    players:Click()
+    Run(0.1)
+    Check(FirstPlayer() ~= before, "the players' pointer didn't scroll them")
+    local clicks = 0
+    while a:Visible(players) and clicks < 60 do
+        players:Click()
+        clicks = clicks + 1
+    end
+    Check(not a:Visible(players) and clicks < 60, "the players' pointer stays at the end of the list")
+    local last = FirstPlayer()
+    a.cursorX = 880
+    lobby.scripts.OnMouseWheel(lobby, 1)
+    Check(FirstPlayer() ~= last, "the wheel isn't scrolling the players")
+    lobby.scripts.OnMouseWheel(lobby, -1)
+    lobby.scripts.OnMouseWheel(lobby, -1)
+    Check(FirstPlayer() == last, "the players scrolled past the end")
+end)
+
+Test("a table for a game this version doesn't have shows in the lobby without breaking it", function()
+    local a, b = Pair()
+    b.ns.comm.Send("TABLE", "GUILD", nil, { "Ithras Grimvalor-9", "bingo", "ow", "open", 0, "Ithras Grimvalor,", 1, 7, "", "" })
+    Run(2)
+    local t = a.ns.tables.Get("Ithras Grimvalor-9")
+    Check(t and t.game == "bingo", "the table didn't arrive")
+    a.ns.ToggleLobby()
+    Run(0.5)
+    a.ns.db.lobbyView = "list"
+    a.ns.lobbyWindow:Layout()
+    Run(0.5)
+    a.ns.db.lobbyView = "room"
+    a.ns.lobbyWindow:Layout()
+    Run(0.5)
+    Check(not a.ns.tables.Watch("Ithras Grimvalor-9"), "watching a game we don't have went ahead")
+    Check(not a.ns.tables.Sit("Ithras Grimvalor-9", 2), "sitting at a game we don't have went ahead")
+    Run(1)
+end)
+
 Test("the game opens in its own window and the board scales with it", function()
     local a, b, id = Game()
     a:Slash("")
@@ -1359,7 +1662,7 @@ Test("the game opens in its own window and the board scales with it", function()
     local window = Find(a, function(f) return f.board and a:Visible(f) end)
     Check(window, "no game window")
     Check(window ~= a.ns.lobbyWindow, "board inside the lobby")
-    Check(b:Text("^Four in a Row: Mali vs Ithras$"), "game window title wrong")
+    Check(b:Text("^Chess: Mali vs Ithras$"), "game window title wrong")
     local scale = window.board:GetScale()
     window:SetSize(window:GetWidth() * 2, window:GetHeight() * 2)
     Check(window.board:GetScale() > scale * 1.5, "board didn't scale: " .. scale .. " -> " .. window.board:GetScale())
@@ -1375,24 +1678,48 @@ Test("a closed game window stays closed until the next game", function()
     local a, b = Game()
     local window = Find(b, function(f) return f.board end)
     window:Hide()
-    a.ns.match.Play("4")
+    a.ns.match.Play("e2e4")
     Run(1)
     Check(not b:Visible(window), "reopened on a move")
-    Moves(b, a, { 1, 4, 1, 4, 1, 4 })
+    Moves(b, a, Line(MATE, 2))
     a.ns.tables.Start()
     Run(2)
     Check(b:Visible(window), "didn't open for the rematch")
 end)
 
+Test("a table for a retired game shows as one you don't have, and nothing breaks", function()
+    local a, b = Pair()
+    ListView(b)
+    local old = {}
+    for k, v in pairs(a.ns.games.chess) do old[k] = v end
+    old.name = "Four in a Row"
+    a.ns.RegisterGame("four", old)
+    Check(a.ns.tables.Create("four", true, true), "the older client couldn't open its table")
+    Run(3)
+    local id = a.ns.tables.Mine().id
+    local t = b.ns.tables.Get(id)
+    Check(t, "the table didn't reach the newer client")
+    local ok, why = b.ns.tables.Supported(t)
+    Check(not ok and why == "missing", "not seen as a missing game: " .. tostring(why))
+    Check(not b.ns.tables.Sit(id, 0) and not b.ns.tables.Watch(id), "joined a game it doesn't have")
+    b:Slash("")
+    Run(1)
+    local row = Find(b, function(f) return f.table == t and f.picture end)
+    Check(row and not row.sit:IsEnabled() and not b:Visible(row.watch), "the row offers Sit or Watch")
+    row.picture.scripts.OnEnter(row.picture)
+    local tip = b.base.GameTooltip.text
+    Check(tostring(tip):find("A game you don't have yet"), "tooltip: " .. tostring(tip))
+end)
+
 Test("players with a different game version can't sit or watch", function()
     local a, b = Pair()
-    b.ns.games.four.version = 2
-    a.ns.tables.Create("four", true, true)
+    b.ns.games.chess.version = 2
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     Check(not b.ns.tables.Supported(b.ns.tables.Get(id)), "mismatch not noticed")
     Check(not b.ns.tables.Sit(id, 0), "sat anyway")
-    Check(b:Said("needs to update Mali Guild Games"), "no notice for the newer player: " .. table.concat(b.out, " | "))
+    Check(b:Said("needs to update Mali's Tavern%."), "no notice for the newer player: " .. table.concat(b.out, " | "))
     Check(not b.ns.tables.Watch(id), "watched anyway")
     b.ns.comm.Send("SIT", "WHISPER", "Mali Gnosis", { id, 0, 2 })
     b.ns.comm.Send("SIT", "WHISPER", "Mali Gnosis", { id, 0 })
@@ -1405,13 +1732,13 @@ end)
 
 Test("tables for games you don't have are listed but can't be joined", function()
     local a, b = Pair()
-    Fire(b, "CHAT_MSG_ADDON", "MaliGG", "2:TABLE:xyzt1:spades:ow:open:0:Mali Gnosis,:0:1", "GUILD", "Mali Gnosis")
+    Fire(b, "CHAT_MSG_ADDON", "MaliGG", "3:TABLE:xyzt1:bridge:ow:open:0:Mali Gnosis,:0:1", "GUILD", "Mali Gnosis")
     local t = b.ns.tables.Get("xyzt1")
     Check(t and #t.seats == 2, "unknown game table not kept")
     Check(not b.ns.tables.Sit("xyzt1", 0), "sat at an unknown game")
-    Check(b:Said("You need a newer Mali Guild Games"), "no notice")
+    Check(b:Said("You need a newer version of Mali's Tavern to join"), "no notice")
     b:Slash("")
-    Check(b:Text("Needs a newer Mali Guild Games"), "lobby row doesn't say so")
+    Check(b:Text("Needs a newer version"), "lobby row doesn't say so")
 end)
 
 Test("the new table game picker is sized to its content", function()
@@ -1446,7 +1773,7 @@ Test("minimap button: clicks, drag, hide, and the invite glow", function()
     Check(a:Visible(a.ns.lobbyWindow), "right-click away from a table should open the lobby")
     button.scripts.OnClick(button, "LeftButton")
     local guest = MinimapButton(b)
-    a.ns.tables.Create("four", false, true)
+    a.ns.tables.Create("chess", false, true)
     Run(3)
     a.ns.tables.Invite("Ithras Grimvalor")
     Run(1)
@@ -1459,7 +1786,8 @@ end)
 
 Test("your own table's row has Close for the host and Leave for a guest", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    ListView(a, b)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     b.ns.tables.Sit(id, 0)
@@ -1482,7 +1810,7 @@ end)
 Test("a lost table update fixes itself at the next heartbeat", function()
     local a, b = Pair()
     world.drop = function(text, to) return to == b and text:find(":TABLE:") end
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     Check(not b.ns.tables.Get(id), "the drop didn't happen")
@@ -1493,7 +1821,7 @@ end)
 
 Test("a table whose host goes quiet expires", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     b.ns.tables.Sit(id, 0)
@@ -1506,7 +1834,7 @@ end)
 
 Test("a lost stand-up is sent again", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     b.ns.tables.Sit(id, 0)
@@ -1537,10 +1865,10 @@ end)
 
 Test("debug tables lists what this client knows", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     b:Slash("debug tables")
-    Check(b:Said("Mali's table %[.-%] four v1, open, game 0, 0 watching, updated %d+ s ago%. Seats: Mali Gnosis, %-"),
+    Check(b:Said("Mali's table %[.-%] chess v1, open, game 0, 0 watching, updated %d+ s ago%. Seats: Mali Gnosis, %-"),
         table.concat(b.out, " | "))
     Check(b:Said("You: in the lobby"), "no own status")
 end)
@@ -1548,18 +1876,24 @@ end)
 Test("game sounds play for drops, moves and the end, and can be turned off", function()
     local a, b = Game()
     a.played, b.played = {}, {}
-    a.ns.match.Play("4")
+    a.ns.match.Play("e2e4")
     Run(1)
     Check(a.played[#a.played] == 856, "no drop sound")
     Check(b.played[#b.played] == 857, "no move sound for the opponent")
-    Moves(b, a, { 1, 4, 1, 4, 1, 4 })
-    Check(a.played[#a.played] == 31578, "no win sound")
-    Check(b.played[#b.played] == 847, "no loss sound")
+    Moves(b, a, Line(MATE, 2))
+    -- The winner's voice line may follow the end sound.
+    local function Played(client, id)
+        for i = #client.played, math.max(1, #client.played - 2), -1 do
+            if client.played[i] == id then return true end
+        end
+    end
+    Check(Played(a, 31578), "no win sound")
+    Check(Played(b, 847), "no loss sound")
     a.env.MaliGuildGamesDB.gameSounds = false
     a.played = {}
     a.ns.tables.Start()
     Run(2)
-    b.ns.match.Play("2")
+    b.ns.match.Play("e2e4")
     Run(1)
     Check(#a.played == 0, "sound played while turned off")
 end)
@@ -1569,7 +1903,7 @@ Test("a closed game window gets a your-turn nudge", function()
     local window = Find(b, function(f) return f.board end)
     window:Hide()
     b.played = {}
-    a.ns.match.Play("4")
+    a.ns.match.Play("e2e4")
     Run(1)
     Check(b.played[#b.played] == 3175, "no nudge")
 end)
@@ -1577,14 +1911,14 @@ end)
 Test("debug sounds plays each candidate and skips missing ones", function()
     local a = Pair()
     a:Slash("debug sounds")
-    Run(30)
+    Run(40)
     Check(a:Said("1%. drop: IG_MAINMENU_OPTION_CHECKBOX_ON"), "first sound not named")
     Check(a:Said("not on this client"), "missing sounds not marked")
     Check(a:Said("That's all of them"), "didn't finish")
 end)
 
 local function LobbyInput(client)
-    return Find(client, function(f) return f.kind == "EditBox" and f.parent == client.ns.lobbyWindow end)
+    return Find(client, function(f) return f.kind == "EditBox" and f.parent == client.ns.lobbyWindow.chatPanel end)
 end
 
 local function Enter(box, text)
@@ -1611,7 +1945,7 @@ Test("chat boxes are sticky until Enter on empty, Esc, or leaving the window", f
     a.ns.lobbyWindow:Hide()
     Check(not box:HasFocus(), "hiding the window kept the keyboard")
     a:Slash("")
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(2)
     box:SetFocus()
     for _, hook in ipairs(a.ns.tableWindow.hooks.OnMouseDown or {}) do hook(a.ns.tableWindow) end
@@ -1633,7 +1967,7 @@ end)
 Test("accepting an invite works before the table's announcement arrives", function()
     local a, b = Pair()
     world.drop = function(text, to) return to == b and text:find(":TABLE:") end
-    a.ns.tables.Create("four", false, true)
+    a.ns.tables.Create("chess", false, true)
     Run(3)
     local id = a.ns.tables.Mine().id
     Check(not b.ns.tables.Get(id), "the drop didn't happen")
@@ -1657,26 +1991,26 @@ Test("versions: comparison, the Update tag, the tooltip and the host's notice", 
     local row = Find(a, function(f) return f.player == "Ithras Grimvalor" and f.avatar end)
     row.scripts.OnEnter(row)
     local tip = table.concat(a.base.GameTooltip.tipLines or {}, " | ")
-    Check(tip:find("Mali Guild Games 0.1%-test7") and tip:find("Older than yours"), "tooltip: " .. tip)
-    b.ns.games.four.version = 2
-    a.ns.tables.Create("four", true, true)
+    Check(tip:find("Mali's Tavern 0.1%-test7") and tip:find("Older than yours"), "tooltip: " .. tip)
+    b.ns.games.chess.version = 2
+    a.ns.tables.Create("chess", true, true)
     Run(3)
     b.ns.comm.Send("SIT", "WHISPER", "Mali Gnosis", { a.ns.tables.Mine().id, 0, 2 })
     Run(1)
-    Check(a:Said("Ithras Grimvalor couldn't join: their Mali Guild Games is a different version %(0.1%-test7%)"),
+    Check(a:Said("Ithras Grimvalor couldn't join: they have a different version of Mali's Tavern %(0.1%-test7%)"),
         "no host notice: " .. table.concat(a.out, " | "))
 end)
 
 Test("the host always sees Rematch after a game; guests can ask for one", function()
     local a, b = Game()
-    Moves(a, b, { 1, 2, 1, 2, 1, 2, 1 })
+    Moves(a, b, MATE)
     local hostWindow = Find(a, function(f) return f.board end)
     local guestWindow = Find(b, function(f) return f.board end)
     Check(a:Visible(hostWindow.rematch) and hostWindow.rematch:IsEnabled(), "host has no Rematch")
     Check(b:Visible(guestWindow.ask) and not b:Visible(guestWindow.rematch), "guest has no Ask for rematch")
     guestWindow.ask:Click()
     Run(1)
-    Check(guestWindow.ask.text == "Asked" and not guestWindow.ask:IsEnabled(), "ask button not updated")
+    Check(guestWindow.ask:GetText() == "Asked" and not guestWindow.ask:IsEnabled(), "ask button not updated")
     Check(a.ns.chat.Lines("table")[#a.ns.chat.Lines("table")]:find("Ithras Grimvalor would like a rematch"), "host not told")
     Check(hostWindow.wanted, "host's Rematch isn't pulsing")
     b.ns.tables.Leave()
@@ -1696,22 +2030,6 @@ Test("Flavor comes to the front like the other windows", function()
     Check(Above(a.ns.lobbyWindow, flavor), "lobby didn't come forward")
     for _, hook in ipairs(flavor.hooks.OnMouseDown or {}) do hook(flavor) end
     Check(Above(flavor, a.ns.lobbyWindow), "clicking Flavor didn't bring it forward")
-end)
-
-Test("the newest disc is outlined in the secondary color", function()
-    local a, b = Game()
-    a.ns.match.Play("4")
-    Run(1)
-    local window = Find(b, function(f) return f.board end)
-    local last = b.ns.match.Current().state.last
-    local shown = 0
-    for index, cell in ipairs(window.board.cells) do
-        if cell.mark.shown then
-            shown = shown + 1
-            Check(index == last, "outline on the wrong disc")
-        end
-    end
-    Check(shown == 1, shown .. " outlines shown")
 end)
 
 local function ChessGame()
@@ -1863,6 +2181,7 @@ Test("chess: options in the gear menu", function()
     local window = Find(a, function(f) return f.board and f.gear end)
     window.gear:Click()
     Check(a:Visible(window.menu), "gear menu didn't open")
+    a.ns.SetGameOption("chess", "look", "classic")
     a.ns.SetGameOption("chess", "hints", false)
     Cell(a, "e2"):Click()
     Check(not Cell(a, "e4").dot.shown, "hints still shown")
@@ -1874,6 +2193,31 @@ Test("chess: options in the gear menu", function()
     Check(r.color and math.abs(r.color[1] - 0.59) < 0.01, "wood board not applied")
     a.ns.SetGameOption("chess", "flip", true)
     Check(ChessBoard(a).flipped, "flip didn't flip")
+end)
+
+Test("chess: the gear menu shows the settings for the chosen look, in groups", function()
+    local a, b = ChessGame()
+    local window = a.env.MaliGuildGamesGamechess
+    window.gear:Click()
+    local menu = window.menu
+    local function Shown(label) return a:Text("^" .. label .. "$") ~= nil end
+    Check(Shown("Room") and Shown("Pieces") and Shown("Board") and not Shown("Piece style") and not Shown("Board colors"),
+        "the Modern menu")
+    local tall = menu.h
+    a.ns.SetGameOption("chess", "look", "classic")
+    menu:Refresh()
+    Check(Shown("Piece style") and Shown("Board colors") and Shown("Move notation") and not Shown("Room") and not Shown("Pieces"),
+        "the Classic menu")
+    Check(Shown("Show where pieces can move") and Shown("Character voices") and Shown("Game sounds"), "the shared rows")
+    Check(menu.h == tall, "the menu changed height for the same number of rows")
+    local rows = {}
+    for _, row in ipairs(menu.items) do
+        local text = row.regions[2] and row.regions[2].text or row.regions[1].text
+        if text then rows[#rows + 1] = text end
+    end
+    local order = table.concat(rows, "|")
+    Check(order:find("Flip the board||Character voices|Jester chatter at practice|Game sounds", 1, true),
+        "voices and chatter aren't grouped with the sounds: " .. order)
 end)
 
 Test("chess: a host reload keeps the move list", function()
@@ -1893,17 +2237,6 @@ Test("chess: a host reload keeps the move list", function()
     Check(Fen(a2) == Fen(b), "boards differ after reload")
 end)
 
-Test("four in a row: options turn off the ghost and the outline", function()
-    local a, b = Game()
-    a.ns.SetGameOption("four", "lastMove", false)
-    a.ns.match.Play("4")
-    Run(1)
-    local window = Find(a, function(f) return f.board and f.board.ghost end)
-    for _, cell in ipairs(window.board.cells) do
-        Check(not cell.mark.shown, "outline shown with the option off")
-    end
-end)
-
 -- Practice tables against the computer
 
 local NETWORK_KINDS = { "TABLE", "START", "MOVE", "CLOSE", "RESIGN", "DRAWOFFER", "DRAW", "SIT", "STAND" }
@@ -1914,34 +2247,22 @@ local function NetworkCount(client)
     return total
 end
 
--- Plays the first legal Four in a Row column whenever it's our turn, until the game ends.
-local function PlayFourOut(client, limit)
-    local four = client.ns.games.four
-    for _ = 1, limit or 150 do
-        local match = client.ns.match.Current()
-        if not match or match.result then return match end
-        if four.Turn(match.state) == client.ns.match.MySeat() then
-            for column = 1, 7 do
-                if client.ns.match.Play(tostring(column)) then break end
-            end
-        end
-        Run(1)
-    end
-    return client.ns.match.Current()
-end
 
 Test("practice: a table against the computer starts at once and stays off the network", function()
     local a, b = Pair()
     local before = NetworkCount(a)
-    Check(a.ns.tables.CreatePractice("four", "normal"), "practice table refused")
+    Check(a.ns.tables.CreatePractice("chess", "normal"), "practice table refused")
     local t = a.ns.tables.Mine()
     Check(t and t.practice and t.state == "playing", "game didn't start")
     Check(a.ns.tables.Name(t) == "Mali's practice table", "named " .. a.ns.tables.Name(t))
     Run(3)
     Check(not b.ns.tables.Get(t.id), "Ithras can see the practice table")
-    local match = PlayFourOut(a)
-    Check(match and match.result, "the game never finished")
-    Check(match.result.winner == 2, "Normal lost to first-column play")
+    Check(a.ns.match.Play("e2e4"), "my move refused")
+    Run(3)
+    local match = a.ns.match.Current()
+    Check(match.seq == 2, "the computer didn't reply")
+    a.ns.match.Resign()
+    Check(a.ns.match.Current().result, "resigning didn't end it")
     Check(a.ns.tables.Start(), "rematch refused")
     Run(3)
     match = a.ns.match.Current()
@@ -1956,17 +2277,17 @@ Test("practice: the computer waits a moment, and a closed table stops it", funct
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
-    a.ns.tables.CreatePractice("four", "easy")
-    a.ns.match.Play("4")
+    a.ns.tables.CreatePractice("chess", "easy")
+    a.ns.match.Play("e2e4")
     Run(1.4)
     Check(a.ns.match.Current().seq == 1, "the computer moved in under 1.5 s")
     Run(1.2)
     Check(a.ns.match.Current().seq == 2, "the computer took over 2.5 s")
-    a.ns.match.Play("4")
+    a.ns.match.Play("e2e4")
     a.ns.tables.Leave()
     Run(3)
     Check(not a.ns.match.Current(), "match survived the closed table")
-    a.ns.tables.CreatePractice("four", "easy")
+    a.ns.tables.CreatePractice("chess", "easy")
     Run(3)
     Check(a.ns.match.Current().seq == 0, "a stale reply landed on the new table")
 end)
@@ -2004,7 +2325,7 @@ Test("practice: resigning ends the game without a word on the network", function
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
-    a.ns.tables.CreatePractice("four", "normal")
+    a.ns.tables.CreatePractice("chess", "normal")
     a.ns.match.Resign()
     Check(a.ns.match.Current().result.resigned == 1, "not resigned")
     Check(a:Count("RESIGN") == 0, "resign went out on the network")
@@ -2053,7 +2374,7 @@ Test("gear menu: game sounds match Flavor, and Flavor opens from it", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
-    a.ns.tables.CreatePractice("four", "easy")
+    a.ns.tables.CreatePractice("chess", "easy")
     Run(1)
     local window = Find(a, function(f) return f.board and f.gear end)
     window.gear:Click()
@@ -2086,8 +2407,8 @@ Test("practice: a /reload brings the table back and the computer carries on", fu
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
-    a.ns.tables.CreatePractice("four", "normal")
-    a.ns.match.Play("4")
+    a.ns.tables.CreatePractice("chess", "normal")
+    a.ns.match.Play("e2e4")
     local saved = a.env.MaliGuildGamesCharDB
     local a2 = Client("Mali Gnosis")
     a2.env.MaliGuildGamesCharDB = saved
@@ -2097,7 +2418,7 @@ Test("practice: a /reload brings the table back and the computer carries on", fu
     Check(t and t.practice and t.level == "normal", "practice table not restored")
     local match = a2.ns.match.Current()
     Check(match and match.seq == 2, "the computer didn't move after the reload")
-    Check(a2.ns.match.Play("4"), "can't continue after the reload")
+    Check(a2.ns.match.Play("g1f3"), "can't continue after the reload")
     Check(a2:Count("TABLE") == 0 and a2:Count("START") == 0, "the restored practice table was announced")
 end)
 
@@ -2118,7 +2439,7 @@ Test("practice: the New table dialog makes one", function()
     local t = a.ns.tables.Mine()
     Check(t and t.practice and t.level == "normal", "no practice table")
     Check(a:Text("Your turn") or a:Text("Jester is thinking"), "no game status")
-    a.env.MaliGuildGamesGamefour:Hide()
+    a.env.MaliGuildGamesGamechess:Hide()
     Check(a:Text("Against the computer, Normal"), "table window doesn't say so")
 end)
 
@@ -2127,14 +2448,14 @@ end)
 local STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
 
 local function GameWindowOf(client, game)
-    return client.env["MaliGuildGamesGame" .. (game or "four")]
+    return client.env["MaliGuildGamesGame" .. (game or "chess")]
 end
 
 Test("after a game, Rematch and Show game sit side by side", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
-    a.ns.tables.CreatePractice("four", "easy")
+    a.ns.tables.CreatePractice("chess", "easy")
     Run(1)
     local tableWindow = a.ns.tableWindow
     GameWindowOf(a):Hide()
@@ -2146,26 +2467,38 @@ Test("after a game, Rematch and Show game sit side by side", function()
     local point = tableWindow.show.points[1]
     Check(#tableWindow.show.points == 1 and point[1] == "LEFT" and point[2] == tableWindow.start and point[3] == "RIGHT",
         "Show game sits on top of Rematch")
-    Check(14 + tableWindow.start.w + 6 + tableWindow.show.w + 6 <= 340 - 22 - tableWindow.leave.w,
-        "buttons don't fit at the narrowest window")
+    local inner = 480 - 2 * 10
+    Check(8 + tableWindow.start.w + 6 + tableWindow.show.w + 6 + tableWindow.invite.w <= inner - 8 - tableWindow.leave.w - 6,
+        "the bar's buttons don't fit at the narrowest window, even with Invite showing")
 end)
 
-Test("red buttons stay red on hover; others use the Flavor's highlight", function()
+Test("the table window's buttons: green to start, red to leave, grey while they can't be pressed", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
-    a.ns.tables.CreatePractice("four", "easy")
+    a.ns.tables.Create("chess", true, true)
     Run(1)
-    GameWindowOf(a):Hide()
-    local leave, show = a.ns.tableWindow.leave, a.ns.tableWindow.show
-    for _, hook in ipairs(leave.hooks.OnEnter or {}) do hook(leave) end
-    for _, hook in ipairs(show.hooks.OnEnter or {}) do hook(show) end
-    local red, plain = leave.maliFill.color, show.maliFill.color
-    local highlight = a.ns.style.Color("highlight")
-    Check(red[1] > red[2] * 2 and red[1] > red[3] * 2, "danger hover isn't red")
-    Check(math.abs(plain[2] - highlight[2] * 0.18) < 1e-6, "normal hover lost the Flavor highlight")
-    for _, hook in ipairs(leave.hooks.OnMouseDown) do hook(leave) end
-    Check(leave.maliDown and leave.maliEdges[1].color[1] > leave.maliEdges[1].color[2] * 2, "pressed danger edge isn't red")
+    local w = a.ns.tableWindow
+    local function Fill(button) return button.fill.pieces[1].vertex end
+    local leave, start = w.leave, w.start
+    Check(Fill(leave)[1] > Fill(leave)[2] * 2, "Close table isn't red")
+    Check(not start:IsEnabled() and math.abs(Fill(start)[1] - Fill(start)[2]) < 1e-6, "a Start that can't be pressed isn't grey")
+    leave.scripts.OnEnter(leave)
+    Check(Fill(leave)[1] > Fill(leave)[2] * 2 and Fill(leave)[1] > 0.45, "red didn't stay red, a shade lighter, under the mouse")
+    local b = Client("Ithras Grimvalor")
+    b:Login()
+    Run(6)
+    b.ns.tables.Sit(a.ns.tables.Mine().id, 0)
+    Run(3)
+    Check(start:IsEnabled() and Fill(start)[2] > Fill(start)[1] * 1.5, "Start didn't turn green when it could be pressed")
+    a:Slash("")
+    Run(1)
+    local create = a.ns.lobbyWindow.create
+    Check(create:IsEnabled() and create:GetText() == "Your table" and Fill(create)[3] > Fill(create)[2] * 1.5,
+        "the button isn't a purple Your table while you're at a table")
+    a.ns.tables.Leave()
+    Run(2)
+    Check(create:IsEnabled() and Fill(create)[2] > Fill(create)[1] * 1.5, "New table didn't turn green again")
 end)
 
 Test("the gear menu stays above the board, even after the window is raised", function()
@@ -2197,7 +2530,7 @@ Test("chess shows a plain Your turn", function()
     Check(a:Text("^Your turn%.$"), "status: " .. tostring(a:Text("turn")))
 end)
 
-Test("table chat in the game window, but not at practice tables", function()
+Test("table chat in the game window, and only for you at practice tables", function()
     local a, b = Game()
     local hostWindow, guestWindow = GameWindowOf(a), GameWindowOf(b)
     Check(a:Visible(hostWindow.chatInput), "no chat box under the board")
@@ -2211,10 +2544,20 @@ Test("table chat in the game window, but not at practice tables", function()
     local height = hostWindow:GetHeight()
     a.ns.tables.Leave()
     Run(2)
-    a.ns.tables.CreatePractice("four", "easy")
+    a.ns.tables.CreatePractice("chess", "easy")
     Run(1)
-    Check(not a:Visible(hostWindow.chatInput), "chat shown at a practice table")
-    Check(hostWindow:GetHeight() == height - 124, "window didn't give the chat's height back: " .. hostWindow:GetHeight())
+    Check(a:Visible(hostWindow.chatPanel) and a:Visible(hostWindow.chatInput) and a:Visible(hostWindow.chat),
+        "the chat isn't there at practice")
+    Check(not Lines(a, "table"):find("only you can see", 1, true), "practice still opens with a notice")
+    local before = #a.sent
+    Check(a.ns.chat.Send("table", "talking to myself"), "the practice chat didn't take the line")
+    Run(1)
+    Check(Lines(a, "table"):find("talking to myself", 1, true), "the line didn't show at practice")
+    for i = before + 1, #a.sent do
+        Check(not a.sent[i].text:find("TCHAT", 1, true), "practice chat went out: " .. a.sent[i].chatType)
+    end
+    Check(not b:Heard("talking to myself", 1), "practice chat reached someone")
+    Check(hostWindow:GetHeight() == height, "the window changed size at practice: " .. hostWindow:GetHeight())
 end)
 
 Test("the table window steps aside for the board and comes back when it closes", function()
@@ -2234,6 +2577,31 @@ Test("the table window steps aside for the board and comes back when it closes",
     Check(not GameWindowOf(b).shown and not b.ns.tableWindow.shown, "windows came back after leaving")
 end)
 
+Test("the lobby steps aside for a game and comes back when you leave the table", function()
+    local a, b = Pair()
+    a:Slash("")
+    Check(a.ns.lobbyWindow.shown, "lobby didn't open")
+    a.ns.tables.Create("chess", true, true)
+    Run(3)
+    local id = a.ns.tables.Mine().id
+    b.ns.tables.Sit(id, 0)
+    Run(3)
+    a.ns.tables.Start()
+    Run(2)
+    Check(GameWindowOf(a).shown and not a.ns.lobbyWindow.shown, "the lobby stayed up during the game")
+    Check(not b.ns.lobbyWindow or not b.ns.lobbyWindow.shown, "a closed lobby opened for the guest")
+    GameWindowOf(a):Hide()
+    Check(not a.ns.lobbyWindow.shown, "the lobby came back while still at the table")
+    a.ns.match.Resign()
+    Run(1)
+    a.ns.tables.Leave()
+    Run(3)
+    Check(a.ns.lobbyWindow.shown, "the lobby didn't come back after leaving")
+    b.ns.tables.Leave()
+    Run(3)
+    Check(not b.ns.lobbyWindow or not b.ns.lobbyWindow.shown, "the guest's lobby opened though it was never up")
+end)
+
 local function Watched()
     local a, b, id = Game()
     local c = Client("Cara Wynd")
@@ -2250,10 +2618,10 @@ Test("spectators: their own view, the watcher count, and a way out", function()
     Check(window and window.shown, "watcher has no board")
     Check(window.title.text:find("watching"), "title doesn't say watching: " .. tostring(window.title.text))
     Check(c:Visible(window.stop) and not c:Visible(window.resign) and not c:Visible(window.offer), "wrong buttons for a watcher")
-    Check(c:Text("^Mali to move %(solid discs%)%.$"), "status: " .. tostring(c:Text("move")))
-    a.ns.match.Play("4")
+    Check(c:Text("^Mali to move %(white%)%.$"), "status: " .. tostring(c:Text("move")))
+    a.ns.match.Play("e2e4")
     Run(1)
-    Check(c:Text("^Ithras to move %(rings%)%.$"), "status after a move: " .. tostring(c:Text("move")))
+    Check(c:Text("^Ithras to move %(black%)%.$"), "status after a move: " .. tostring(c:Text("move")))
     local host = GameWindowOf(a)
     Check(host.watching.shown and host.watching.count.text == "1", "host count " .. tostring(host.watching.count.text))
     Check(host.watching.names and host.watching.names[1] == "Cara Wynd", "host can't see who's watching")
@@ -2268,16 +2636,16 @@ end)
 
 Test("spectators stay for the rematch", function()
     local a, b, c = Watched()
-    Moves(a, b, { 1, 2, 1, 2, 1, 2, 1 })
+    Moves(a, b, MATE)
     Check(c:Text("Mali wins%. Waiting for Mali to start a rematch"), "watcher's result: " .. tostring(c:Text("wins")))
     a.ns.tables.Start()
     Run(8)
     local match = c.ns.match.Current()
     Check(match and match.gameNumber == 2 and not match.result, "watcher didn't get game 2")
     Check(GameWindowOf(c).shown, "watcher's board didn't come up for game 2")
-    b.ns.match.Play("3")
+    b.ns.match.Play("e2e4")
     Run(1)
-    Check(c.ns.games.four.Save(match.state) == a.ns.games.four.Save(a.ns.match.Current().state), "watcher's board out of step")
+    Check(c.ns.games.chess.Save(match.state) == a.ns.games.chess.Save(a.ns.match.Current().state), "watcher's board out of step")
 end)
 
 -- test12b: defaults, sets, boards, the move list and the lobby
@@ -2382,10 +2750,11 @@ Test("lobby: your table is marked and first, and so is the one you're at", funct
     local c = Client("Cara Wynd")
     c:Login()
     Run(6)
-    c.ns.tables.Create("four", true, true)
+    c.ns.tables.Create("chess", true, true)
     Run(3)
     a.ns.tables.Create("chess", true, true)
     Run(3)
+    ListView(a, b, c)
     a:Slash("")
     b:Slash("")
     Run(1)
@@ -2443,7 +2812,7 @@ Test("minimap: always shown, and right-click goes back to your table or game", f
     Run(3)
     local button = MinimapButton(a)
     Check(button:IsShown() and not a.env.MaliGuildGamesCharDB.minimapHidden, "an old hidden setting kept it hidden")
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(1)
     a.ns.tableWindow:Hide()
     button.scripts.OnClick(button, "RightButton")
@@ -2461,6 +2830,7 @@ end)
 
 Test("lobby: the table picture shows the game and open seats", function()
     local a, b = Pair()
+    ListView(b)
     a.ns.tables.Create("chess", true, true)
     Run(3)
     b:Slash("")
@@ -2481,7 +2851,7 @@ Test("a burst of lobby chat can't hold up a move", function()
     a:Slash("")
     Run(1)
     for i = 1, 12 do a.ns.chat.Send("lobby", "spam " .. i) end
-    Check(a.ns.match.Play("4"), "move refused")
+    Check(a.ns.match.Play("e2e4"), "move refused")
     Run(1.5)
     Check(b.ns.match.Current().seq == 1, "the move waited behind the chat")
     Run(30)
@@ -2503,7 +2873,7 @@ end)
 
 Test("a resignation still arrives when the guild message is lost", function()
     local a, b = Game()
-    a.ns.match.Play("4")
+    a.ns.match.Play("e2e4")
     Run(1)
     world.drop = function(text, to, chatType) return chatType == "GUILD" and Kind(text) == "RESIGN" end
     b.ns.match.Resign()
@@ -2542,9 +2912,9 @@ end)
 
 Test("a guest who missed the winning move catches up", function()
     local a, b = Game()
-    Moves(a, b, { 1, 2, 1, 2, 1, 2 })
+    Moves(a, b, Line(MATE, 1, 6))
     world.drop = function(text, to) return to == b and Kind(text) == "MOVE" end
-    a.ns.match.Play("1")
+    a.ns.match.Play("h5f7")
     Run(3)
     world.drop = nil
     Check(a.ns.match.Current().result.winner == 1, "host's finished game changed")
@@ -2555,17 +2925,17 @@ end)
 Test("a move that never gets through ends in a resync, not a stall", function()
     local a, b = Game()
     world.drop = function(text, to) return to == a and (Kind(text) == "MOVE") end
-    a.ns.match.Play("4")
+    a.ns.match.Play("e2e4")
     Run(1.5)
-    b.ns.match.Play("3")
+    b.ns.match.Play("e7e5")
     Run(25)
     world.drop = nil
     Run(8)
     Check(b:Said("being resynced"), "guest wasn't told")
     Check(Board(a) == Board(b), "boards still differ: " .. tostring(Board(a)) .. " vs " .. tostring(Board(b)))
-    local turn = a.ns.games.four.Turn(a.ns.match.Current().state)
+    local turn = a.ns.games.chess.Turn(a.ns.match.Current().state)
     Check(turn == 2, "should be the guest's turn again, to replay the lost move")
-    Check(b.ns.match.Play("3"), "guest can't replay the move")
+    Check(b.ns.match.Play("e7e5"), "guest can't replay the move")
     Run(2)
     Check(Board(a) == Board(b), "boards differ after the replay")
 end)
@@ -2575,17 +2945,15 @@ Test("a lossy network: a whole game still ends with both boards agreeing", funct
         Reset()
         math.randomseed(seed * 7)
         local a, b = Game()
-        local four = a.ns.games.four
+        local chess = a.ns.games.chess
         world.drop = function() return math.random() < 0.15 end
         for _ = 1, 400 do
             local match = a.ns.match.Current()
             if match.result and b.ns.match.Current().result then break end
             for _, client in ipairs({ a, b }) do
                 local current = client.ns.match.Current()
-                if current and not current.result and four.Turn(current.state) == client.ns.match.MySeat() then
-                    for column = math.random(7), math.random(7) + 7 do
-                        if client.ns.match.Play(tostring((column - 1) % 7 + 1)) then break end
-                    end
+                if current and not current.result and chess.Turn(current.state) == client.ns.match.MySeat() then
+                    client.ns.match.Play(MATE[#current.state.moves + 1])
                 end
             end
             Run(1)
@@ -2598,123 +2966,6 @@ Test("a lossy network: a whole game still ends with both boards agreeing", funct
     end
 end)
 
--- Checkers
-
-local function CheckersGame()
-    local a, b = Pair()
-    a.ns.tables.Create("checkers", true, true)
-    Run(3)
-    local id = a.ns.tables.Mine().id
-    b.ns.tables.Sit(id, 0)
-    Run(3)
-    a.ns.tables.Start()
-    Run(2)
-    return a, b, id
-end
-
-local function CheckersBoard(client)
-    return client.env.MaliGuildGamesGamecheckers.board
-end
-
-local function CheckersCell(client, sq)
-    local checkers = client.ns.games.checkers
-    local board = CheckersBoard(client)
-    local row, column = checkers.Pos(sq)
-    for _, cell in ipairs(board.cells) do
-        local r, c = cell.row, cell.column
-        if board.flipped then r, c = 7 - r, 7 - c end
-        if r == row and c == column then return cell end
-    end
-end
-
-Test("checkers: a game over the network, played by clicking", function()
-    local a, b = CheckersGame()
-    local checkers = a.ns.games.checkers
-    Check(checkers.SideOf(a.ns.match.Current().state, a.ns.match.MySeat()) == "b", "host should be dark in game 1")
-    Check(CheckersBoard(a).flipped and not CheckersBoard(b).flipped, "each player should see their own pieces at the bottom")
-    CheckersCell(a, 11):Click()
-    CheckersCell(a, 15):Click()
-    Run(1)
-    Check(b.ns.match.Current().seq == 1 and b.ns.match.Current().state.board[15] == "b", "the click move didn't reach the guest")
-    Check(b:Text("^Your turn%."), "guest not told it's their turn")
-    Check(not CheckersBoard(b).moves, "checkers shouldn't have a move list")
-    Check(CheckersCell(b, 11).tint.shown and CheckersCell(b, 15).tint.shown, "the last move isn't highlighted")
-    math.randomseed(17)
-    for i = 1, 8 do
-        local mover = (i % 2 == 1) and b or a
-        local moves = checkers.LegalMoves(mover.ns.match.Current().state)
-        Check(mover.ns.match.Play(checkers.Text(moves[math.random(#moves)])), "move " .. i)
-        Run(1)
-    end
-    Check(checkers.Save(a.ns.match.Current().state) == checkers.Save(b.ns.match.Current().state), "boards differ")
-end)
-
-Test("checkers: a multi-jump by clicking each landing, or just the last one", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    local checkers = a.ns.games.checkers
-    a.ns.tables.CreatePractice("checkers", "easy")
-    Run(1)
-    local match = a.ns.match.Current()
-    local function Setup()
-        local squares = {}
-        for n = 1, 32 do squares[n] = "." end
-        squares[14], squares[18], squares[27], squares[3] = "b", "w", "w", "w"
-        match.state = checkers.Load(table.concat(squares) .. ",b,0," .. a.ns.match.MySeat())
-        a.ns.ShowGame()
-    end
-    Setup()
-    local board = CheckersBoard(a)
-    Check(CheckersCell(a, 14).pick.shown, "the piece that must jump isn't outlined")
-    CheckersCell(a, 14):Click()
-    Check(CheckersCell(a, 23).dot.shown, "no hint on the first landing")
-    CheckersCell(a, 23):Click()
-    Check(match.seq == 0, "played before the jump was finished")
-    CheckersCell(a, 32):Click()
-    Check(match.seq == 1 and match.state.board[32] == "B", "the double jump wasn't played and crowned")
-    a.ns.tables.Leave()
-    a.ns.tables.CreatePractice("checkers", "easy")
-    Run(1)
-    match = a.ns.match.Current()
-    Setup()
-    CheckersCell(a, 14):Click()
-    CheckersCell(a, 32):Click()
-    Check(match.seq == 1 and match.state.board[32] == "B", "clicking the last landing didn't play the whole jump")
-end)
-
-Test("checkers: practice against the computer to the end", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    math.randomseed(13)
-    local checkers = a.ns.games.checkers
-    a.ns.tables.CreatePractice("checkers", "normal")
-    for _ = 1, 600 do
-        local match = a.ns.match.Current()
-        if match.result then break end
-        if checkers.Turn(match.state) == a.ns.match.MySeat() then
-            local moves = checkers.LegalMoves(match.state)
-            Check(a.ns.match.Play(checkers.Text(moves[math.random(#moves)])), "my move refused")
-        end
-        Run(1)
-    end
-    local result = a.ns.match.Current().result
-    Check(result and result.winner == 2, "Jester should beat random moves")
-    Check(a:Count("MOVE") == 0, "practice moves went out on the network")
-    Check(a:Text("Jester wins"), "no result in the status line: " .. tostring(a:Text("wins")))
-end)
-
-Test("checkers: watchers see dark and light", function()
-    local a, b, id = CheckersGame()
-    local c = Client("Cara Wynd")
-    c:Login()
-    Run(6)
-    c.ns.tables.Watch(id)
-    Run(4)
-    Check(c:Text("^Mali to move %(dark%)%.$"), "watcher status: " .. tostring(c:Text("move")))
-end)
-
 -- 0.1: a whole evening at a table, three players
 
 Test("a full session: invite, watch, chat, draw offer, resign, rematch, leave", function()
@@ -2724,7 +2975,7 @@ Test("a full session: invite, watch, chat, draw offer, resign, rematch, leave", 
     Run(6)
     local chess = a.ns.games.chess
     -- Ithras is practicing alone when the invite comes, and can still take it.
-    b.ns.tables.CreatePractice("four", "easy")
+    b.ns.tables.CreatePractice("chess", "easy")
     Run(1)
     Check(a.ns.tables.Create("chess", false, true), "create")
     Run(3)
@@ -2774,7 +3025,8 @@ Test("a full session: invite, watch, chat, draw offer, resign, rematch, leave", 
     Check(chess.Fen(a.ns.match.Current().state) == chess.Fen(c.ns.match.Current().state), "watcher out of step in game 2")
     b.ns.tables.Leave()
     Run(3)
-    Check(a.ns.match.Current().result and a.ns.match.Current().result.left == 2, "leaving mid-game wasn't a forfeit")
+    local forfeit = a.ns.match.Current().result
+    Check(forfeit and (forfeit.left == 2 or forfeit.resigned == 2) and forfeit.winner == 1, "leaving mid-game wasn't a forfeit")
     a.ns.tables.Leave()
     Run(3)
     Check(not c.ns.tables.Get(id) and not c.ns.tables.Where("Cara Wynd"), "watcher still at a closed table")
@@ -2807,7 +3059,7 @@ Test("our art shrinks with trilinear filtering, and works without it", function(
     a.ns.tables.CreatePractice("chess", "easy")
     Run(1)
     local cell = a.env.MaliGuildGamesGamechess.board.cells[1]
-    Check(cell.piece.fill.filter == "TRILINEAR", "chess pieces not filtered")
+    Check(cell.model.filter == "TRILINEAR", "chess pieces not filtered")
     Reset()
     world.noFilter = true
     local b = Client("Ithras Grimvalor")
@@ -2821,273 +3073,16 @@ end)
 
 Test("small icons are bigger: lobby badges, table seats, table window", function()
     local a, b = Pair()
+    ListView(a)
     a.ns.tables.Create("chess", true, true)
     Run(3)
     a:Slash("")
     Run(1)
-    local player = Find(a, function(f) return f.player and f.avatar and a:Visible(f) end)
-    Check(player.avatar:GetWidth() == 24, "lobby badge " .. player.avatar:GetWidth())
+    local player = Find(a, function(f) return f.player and f.avatar and f.parent == a.ns.lobbyWindow.players and a:Visible(f) end)
+    Check(player.avatar:GetWidth() == 28, "lobby badge " .. player.avatar:GetWidth())
     local row = Find(a, function(f) return f.tag and f.table and a:Visible(f) end)
     Check(row.picture:GetWidth() == 64 and row.picture.seats[1]:GetWidth() == 22, "table seats " .. row.picture.seats[1]:GetWidth())
-    Check(a.ns.tableWindow.seats[1].avatar:GetWidth() == 24, "table window badge")
-end)
-
--- Greedle: dice, and tables of more than two
-
-local function GreedleMove(client)
-    local greedle = client.ns.games.greedle
-    local match = client.ns.match.Current()
-    local state = match.state
-    if not state.rolled then return "r" end
-    local options = {}
-    for mask = 1, 2 ^ #state.dice - 1 do
-        local picks, values = "", {}
-        for i = 1, #state.dice do
-            if math.floor(mask / 2 ^ (i - 1)) % 2 == 1 then
-                picks, values[#values + 1] = picks .. i, state.dice[i]
-            end
-        end
-        if greedle.Score(values) then options[#options + 1] = picks end
-    end
-    return "k" .. options[math.random(#options)] .. (math.random() < 0.45 and "b" or "r")
-end
-
-local function GreedleTable(names)
-    local clients = { Client(names[1]) }
-    for i = 2, #names do clients[i] = Client(names[i]) end
-    for _, client in ipairs(clients) do client:Login() end
-    Run(10)
-    local host = clients[1]
-    host.ns.tables.Create("greedle", true, true)
-    Run(3)
-    local id = host.ns.tables.Mine().id
-    for i = 2, #clients do
-        Check(clients[i].ns.tables.Sit(id, 0), clients[i].name .. " couldn't sit")
-        Run(3)
-    end
-    return clients, id
-end
-
-local function Saves(clients)
-    local list = {}
-    for _, client in ipairs(clients) do
-        local match = client.ns.match.Current()
-        list[#list + 1] = match and client.ns.games.greedle.Save(match.state) or "none"
-    end
-    return list
-end
-
-Test("greedle: three players over the network, to the end, all in step", function()
-    local clients, id = GreedleTable({ "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" })
-    local host = clients[1]
-    Check(Seats(host, id) == "Mali Gnosis,Ithras Grimvalor,Cara Wynd,-,-,-", "seats " .. Seats(host, id))
-    Check(host.ns.tables.Start(), "host couldn't start with three of six seats")
-    -- Before the host's state arrives, every client must already agree on its own.
-    Run(0.8)
-    local saves = Saves(clients)
-    Check(saves[1] == saves[2] and saves[2] == saves[3], "clients started differently")
-    Run(3)
-    math.randomseed(5)
-    for _ = 1, 3000 do
-        local match = host.ns.match.Current()
-        if match.result then break end
-        local seat = host.ns.games.greedle.Turn(match.state)
-        local mover
-        for _, client in ipairs(clients) do
-            if client.ns.match.MySeat() == seat then mover = client end
-        end
-        local move = GreedleMove(mover)
-        Check(mover.ns.match.Play(move), mover.name .. " couldn't play " .. move)
-        Run(0.7)
-    end
-    Run(3)
-    saves = Saves(clients)
-    Check(host.ns.match.Current().result, "the game never ended")
-    Check(saves[1] == saves[2] and saves[2] == saves[3], "clients ended differently")
-    for _, client in ipairs(clients) do
-        Check(client.throttled == 0, client.name .. " hit the server's message limit")
-    end
-end)
-
-Test("greedle: someone leaving mid-game doesn't end it for the rest", function()
-    local clients, id = GreedleTable({ "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" })
-    clients[1].ns.tables.Start()
-    Run(4)
-    clients[3].ns.tables.Leave()
-    Run(4)
-    for i = 1, 2 do
-        local match = clients[i].ns.match.Current()
-        Check(match and not match.result, clients[i].name .. "'s game ended when one player left")
-        Check(#match.state.active == 2, clients[i].name .. " still counts the leaver")
-    end
-    local saves = Saves({ clients[1], clients[2] })
-    Check(saves[1] == saves[2], "the two left disagree")
-    local mover = clients[1].ns.games.greedle.Turn(clients[1].ns.match.Current().state) == 1 and clients[1] or clients[2]
-    Check(mover.ns.match.Play("r"), "play didn't continue")
-    Run(2)
-    clients[2].ns.tables.Leave()
-    Run(4)
-    local result = clients[1].ns.match.Current() and clients[1].ns.match.Current().result
-    Check(result and result.winner == 1, "the last player standing should win")
-end)
-
-Test("greedle: the host can't start alone, and the table stays open while seats are free", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    a.ns.tables.Create("greedle", true, true)
-    Run(1)
-    Check(not a.ns.tables.Start(), "started a dice game alone")
-    Check(a.ns.tables.Mine().state == "open", "table not open")
-end)
-
-Test("greedle: practice against Jester, who takes whole turns on his own", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    math.randomseed(9)
-    a.ns.tables.CreatePractice("greedle", "normal")
-    local jesterMoves = 0
-    for _ = 1, 4000 do
-        local match = a.ns.match.Current()
-        if match.result then break end
-        if a.ns.games.greedle.Turn(match.state) == a.ns.match.MySeat() then
-            Check(a.ns.match.Play(GreedleMove(a)), "my move refused")
-        else
-            jesterMoves = jesterMoves + 1
-        end
-        Run(0.5)
-    end
-    Check(a.ns.match.Current().result, "practice game never finished")
-    Check(jesterMoves > 10, "Jester barely played")
-    Check(a:Count("MOVE") == 0, "practice moves went out")
-end)
-
-local function MyGreedleTurn(a)
-    local match = a.ns.match.Current()
-    for _ = 1, 400 do
-        if a.ns.games.greedle.Turn(match.state) == a.ns.match.MySeat() and not match.state.rolled then break end
-        Run(0.5)
-        match = a.ns.match.Current()
-    end
-    Check(a.ns.games.greedle.Turn(match.state) == a.ns.match.MySeat(), "never got a turn")
-    return match
-end
-
-Test("greedle: picking dice on the board, then rolling or banking", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    a.ns.tables.CreatePractice("greedle", "easy")
-    Run(1)
-    local board = a.env.MaliGuildGamesGamegreedle.board
-    local match = MyGreedleTurn(a)
-    local me = a.ns.match.MySeat()
-    a.ns.ShowGame()
-    Check(board.roll:IsEnabled() and not board.bank:IsEnabled(), "turn start buttons")
-    local seq = match.seq
-    board.roll:Click()
-    Check(match.seq == seq + 1, "Roll didn't play")
-    match.state.dice, match.state.rolled, match.state.kept, match.state.turnScore = { 1, 5, 2, 3, 3, 6 }, true, {}, 0
-    match.state.turn = me
-    board.tumbleUntil = nil
-    board:Update(match.state, me, true, nil)
-    board.dice[3]:Click()
-    Check(not board.bank:IsEnabled() and a:Text("A single 2 doesn't score"), "a non-scoring pick was allowed: "
-        .. tostring(board.selected.text))
-    board.dice[3]:Click()
-    Check(board.dice[1].hint.shown and board.dice[2].hint.shown and not board.dice[3].hint.shown, "scoring dice not marked")
-    board.dice[3]:Click()
-    board.dice[3]:Click()
-    board.dice[1]:Click()
-    board.dice[2]:Click()
-    Check(board.bank:IsEnabled() and board.bank.text == "Bank 150", "bank button: " .. tostring(board.bank.text))
-    Check(board.roll.text == "Roll 4", "roll button: " .. tostring(board.roll.text))
-    Check(board.rows[me].name.text:find("^Mali |c") and board.rows[me].name.text:find("%(you%)"), "scoreboard name: "
-        .. tostring(board.rows[me].name.text))
-    Check(board.rows[3 - me].name.text == "Jester", "Jester's name: " .. tostring(board.rows[3 - me].name.text))
-    local before = match.state.scores[me]
-    board.bank:Click()
-    Check(match.state.scores[me] == before + 150, "bank didn't count")
-end)
-
-Test("greedle: dice styles and the rules panel", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    a.ns.tables.CreatePractice("greedle", "easy")
-    Run(4)
-    local window = a.env.MaliGuildGamesGamegreedle
-    local match = MyGreedleTurn(a)
-    match.state.dice, match.state.rolled, match.state.kept = { 1, 2, 3, 4, 5, 6 }, true, { 5 }
-    a.ns.SetGameOption("greedle", "dice", "arcane")
-    window.board.tumbleUntil = nil
-    window.board:Update(match.state, a.ns.match.MySeat(), true, nil)
-    Check(window.board.dice[4].face.texture:find("dice\\arcane%-4$"), "dice style not applied: " .. tostring(window.board.dice[4].face.texture))
-    Check(window.board.shelf[1].shown and window.board.shelf[1].texture:find("arcane%-5$"), "set-aside dice not shown")
-    Check(window.help and window.help.pulse, "the ? should pulse the first time")
-    window.help:Click()
-    Check(window.rules.shown and not window.help.pulse, "rules panel didn't open")
-    Check(a:Text("Hot dice") and a:Text("Three pairs"), "rules text missing")
-    window.help:Click()
-    Check(not window.rules.shown, "rules panel didn't close")
-    a.ns.tables.Leave()
-    a.ns.tables.CreatePractice("greedle", "easy")
-    Run(1)
-    Check(not window.help.pulse, "the ? kept pulsing after the rules were read")
-    for _, game in ipairs({ "chess", "checkers", "four" }) do
-        Check(a.ns.games[game].rules and #a.ns.games[game].rules >= 2, game .. " has no rules")
-    end
-end)
-
-Test("greedle: table surfaces under the dice", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    a.ns.tables.CreatePractice("greedle", "easy")
-    Run(4)
-    local board = a.env.MaliGuildGamesGamegreedle.board
-    local tray = board.tray
-    local match = MyGreedleTurn(a)
-    Check(board.dice[1].parent == tray and board.shelf[1].parent == tray, "dice aren't on the tray")
-    Check(tray.surface.shown and tray.surface.texture:find("surfaces\\felt%-green$"), "default isn't tavern felt")
-    Check(tray.surface.wrap == "REPEAT" and math.abs(tray.surface.coords[2] - 292 / 256) < 1e-6
-        and math.abs(tray.surface.coords[4] - 212 / 256) < 1e-6, "surface not tiled")
-    Check(not tray.gears[1].shown and tray.edges[1].shown, "plain felt wears decorations")
-    a.ns.SetGameOption("greedle", "surface", "oak")
-    Run(1)
-    Check(tray.surface.texture:find("oak$") and tray.surface.wrap ~= "REPEAT"
-        and math.abs(tray.surface.coords[2] - 292 / 512) < 1e-6 and math.abs(tray.surface.coords[4] - 212 / 256) < 1e-6,
-        "the oak slab should be drawn once and cropped, not tiled")
-    a.ns.SetGameOption("greedle", "surface", "goblin")
-    Run(1)
-    Check(tray.gears[4].shown, "goblin casino missing its gears")
-    Check(math.abs(tray.edges[2].color[1] - 0.83) < 1e-6, "goblin trim isn't gold")
-    a.ns.SetGameOption("greedle", "surface", "theme")
-    Run(1)
-    Check(not tray.surface.shown and not tray.shade.shown and not tray.edges[3].shown and not tray.gears[1].shown,
-        "your theme should be the plain panel")
-    a.ns.SetGameOption("greedle", "surface", "runes")
-    Run(1)
-    Check(tray.surface.shown and tray.surface.texture:find("felt%-green$"), "a removed surface should fall back to felt")
-    world.noWrap = true
-    a.ns.SetGameOption("greedle", "surface", "sand")
-    Run(1)
-    world.noWrap = nil
-    Check(tray.surface.texture:find("sand$") and tray.surface.coords[2] == 1 and tray.surface.coords[4] == 1,
-        "no fallback when the client won't wrap")
-    match.state.dice, match.state.rolled, match.state.kept = { 1, 2, 3 }, true, { 5, 5, 5 }
-    board.tumbleUntil = nil
-    board:Update(match.state, a.ns.match.MySeat(), true, nil)
-    Check(board.dice[3].shadow.shown and board.dice[3].shadow.texture:find("die%-shadow$"), "dice cast no shadow")
-    Check(board.shelf[3].shadow.shown and not board.shelf[4].shadow.shown, "shelf shadows don't follow the dice")
-    for _, choice in ipairs(a.ns.SurfaceChoices()) do
-        if choice[1] ~= "theme" then
-            local file = io.open("media/surfaces/" .. choice[1] .. ".tga", "rb")
-            Check(file, "no art for " .. choice[1])
-            if file then file:close() end
-        end
-    end
+    Check(a.ns.tableWindow.seats[1].avatar:GetWidth() == 30, "table window badge")
 end)
 
 -- Darts: table modes, slider throws, and up to four players
@@ -3134,6 +3129,147 @@ local function PlayDarts(clients, limit)
     end
 end
 
+local function Floating(board, text)
+    for _, entry in ipairs(board.floats) do
+        if entry.text.text == text then return entry end
+    end
+end
+
+local function FloatTexts(board)
+    local list = {}
+    for _, entry in ipairs(board.floats) do list[#list + 1] = entry.text.text end
+    return table.concat(list, " / ")
+end
+
+Test("chess Modern: a framed board in a room, with plaques, trays and a scoresheet", function()
+    local a, b = ChessGame()
+    local window = a.env.MaliGuildGamesGamechess
+    local board = window.board
+    Check(window.layout and board.look == "modern" and board.width == 900 and board.height == 584, "not Modern by default")
+    Check(board.room.shown and board.room.key == "terrace" and board.surfaceKey == "starlight" and board.setKey == "fantasy",
+        "not Arcane's board with the Fantasy set")
+    local e2 = Cell(a, "e2")
+    Check(e2.model.shown and e2.model.texture:find("fantasy%-white%-pawn$") and not e2.piece.fill.shown,
+        "no Fantasy pawn on e2")
+    Check(e2.back.texture:find("board%-starlight$") and not e2.file.text:find("%a"), "starlight squares, letters on the rim")
+    Check(board.frame.letters[1].text == "a", "rim letters")
+    Check(not a:Visible(board.list) and not a:Visible(board.topStrip), "the classic move list is showing")
+    Check(board.plaques.bottom.name.text == "Mali" and board.plaques.top.name.text == "Ithras",
+        "plaques: " .. tostring(board.plaques.bottom.name.text) .. " / " .. tostring(board.plaques.top.name.text))
+    Check(board.plaques.bottom.glow.shown and not board.plaques.top.glow.shown, "no turn marker for white")
+    a.ns.match.Play("e2e4")
+    Check(board.slide and board.slide.cell == Cell(a, "e4") and board.slide.dy == -2 * 62, "the pawn didn't slide")
+    Run(0.4)
+    Check(not board.slide and Cell(a, "e4").model.points[1][5] == 1, "the slide didn't finish on the square")
+    b.ns.match.Play("d7d5")
+    Run(1)
+    a.ns.match.Play("e4d5")
+    Check(board.ghost.shown and board.ghost.texture:find("black%-pawn$"), "the captured pawn didn't fade")
+    Run(1)
+    Check(not board.ghost.shown, "the captured pawn stayed")
+    local rows = board.sheet.rows
+    Check(rows[1].number.text == "1." and rows[1].white.text == "e4" and rows[1].black.text == "d5"
+        and rows[2].white.text == "exd5" and not rows[2].black.text, "scoresheet: " .. tostring(rows[2].white.text))
+    local tray = board.trays.bottom
+    Check(tray.icons[1].shown and tray.icons[1].texture:find("black%-pawn$") and tray.lead.text == "+1", "white's tray")
+    Check(board.plaques.top.glow.shown and not board.plaques.bottom.glow.shown, "no turn marker for black")
+    local ink = rows[3].black
+    ink:Set("exd8=Q+", 0, 0, 20)
+    Check(ink.plain.shown and not ink.glide.shown and ink.plain.text == "exd8=Q+", "a long move ran off the scoresheet")
+end)
+
+Test("chess Modern: check and checkmate are called, with a word from the winner", function()
+    local a, b = ChessGame()
+    local board = a.env.MaliGuildGamesGamechess.board
+    for i, uci in ipairs({ "e2e4", "f7f6", "d1h5" }) do
+        Check(((i % 2 == 1) and a or b).ns.match.Play(uci), "move " .. uci)
+        Run(0.3)
+    end
+    Check(Floating(board, "Check!"), "no check called: " .. FloatTexts(board))
+    a.ns.tables.Leave()
+    Run(1)
+    a, b = ChessGame()
+    board = a.env.MaliGuildGamesGamechess.board
+    for i, uci in ipairs({ "f2f3", "e7e5", "g2g4", "d8h4" }) do
+        Check(((i % 2 == 1) and a or b).ns.match.Play(uci), "move " .. uci)
+        Run(0.3)
+    end
+    Check(Floating(board, "Checkmate!"), "no checkmate called: " .. FloatTexts(board))
+    local rows = board.sheet.rows
+    Check(rows[3].white.text == "0-1  Checkmate", "the result isn't on the scoresheet: " .. tostring(rows[3].white.text))
+end)
+
+Test("chess: Modern and Classic switch in place, and the board's choices follow the room", function()
+    local a, b = ChessGame()
+    local board = a.env.MaliGuildGamesGamechess.board
+    local scale = board.scale
+    a.ns.SetGameOption("chess", "look", "classic")
+    Run(0.1)
+    Check(board.look == "classic" and board.width == board.classicSize[1] and a:Visible(board.list) and not board.room.shown,
+        "Classic isn't the old board")
+    Check(Cell(a, "e2").piece.fill.shown and not Cell(a, "e2").model.shown and not a:Visible(board.plaques.bottom.back),
+        "Modern pieces on the Classic board")
+    Check(board.scale ~= scale, "the window didn't fit the board again")
+    a.ns.SetGameOption("chess", "look", "modern")
+    Run(0.1)
+    Check(board.look == "modern" and board.room.shown and board.width == 900 and math.abs(board.scale - scale) < 1e-6,
+        "back to Modern")
+    a.ns.SetGameOption("chess", "room", "felden")
+    Run(0.1)
+    Check(board.surfaceKey == "slate" and board.setKey == "fantasy" and board.frame.grid[1].shown,
+        "the fel den's board, with the Fantasy pieces kept")
+    a.ns.SetGameOption("chess", "set", "room")
+    Run(0.1)
+    Check(board.setKey == "crystal", "Match the room doesn't bring the fel den's set")
+    a.ns.SetGameOption("chess", "set", "fantasy")
+    Run(0.1)
+    Check(Cell(a, "e1").model.texture:find("fantasy%-white%-king$") and Cell(a, "e8").model.texture:find("fantasy%-black%-king$"),
+        "the Fantasy set")
+    a.ns.SetGameOption("chess", "surface", "marble")
+    Run(0.1)
+    Check(Cell(a, "e2").back.texture:find("board%-marble$") and not board.frame.grid[1].shown, "a chosen board")
+    a.ns.SetGameOption("chess", "surface", "room")
+    a.ns.SetGameOption("chess", "room", "gone")
+    Run(0.1)
+    Check(board.room.key == "terrace" and board.surfaceKey == "starlight"
+        and a.ns.games.chess.ChosenBoard().squares:find("board%-starlight$"),
+        "an unknown saved room didn't fall back to Arcane, here and in the lobby's copy")
+end)
+
+Test("debug chatfill: the table chats in your own log only", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    local function ChatSent(from)
+        for i = from + 1, #a.sent do
+            if tostring(a.sent[i].text):find(":T?CHAT:") then return true end
+        end
+    end
+    local sent = #a.sent
+    a:Slash("debug chatfill")
+    Run(0.5)
+    local lobby = a.ns.chat.Lines("lobby")
+    Check(not ChatSent(sent) and #lobby >= 25, "away from a table, the lobby chat didn't fill on this screen alone")
+    Check(a.ns.ConjuredAs(lobby[1]:match("|c%x%x%x%x%x%x%x%x(.-)|r")), "the lobby fill isn't from made-up guildmates")
+    a.ns.tables.CreatePractice("darts", "easy", "501")
+    Run(1)
+    local window = a.env.MaliGuildGamesGamedarts
+    sent = #a.sent
+    a:Slash("debug chatfill")
+    Run(0.5)
+    Check(not ChatSent(sent), "the fill went out over the network")
+    Check(a:Visible(window.chat) and #window.chat.lines >= 26, "the chat didn't fill: " .. #(window.chat.lines or {}))
+    Check(a:Heard("Jester") and a:Heard("joined the table"), "not the table's own players")
+    local long = 0
+    for _, line in ipairs(window.chat.lines) do long = math.max(long, #line) end
+    Check(long >= 200, "no line at the length limit")
+    a.ns.tables.Leave()
+    Run(1)
+    a.ns.tables.CreatePractice("darts", "easy", "501")
+    Run(1)
+    Check(#(window.chat.lines or {}) == 0, "the next practice table kept the old chat")
+end)
+
 Test("darts: the host picks a mode, and everyone sees and plays it", function()
     local clients, id = DartsTable({ "Mali Gnosis", "Ithras Grimvalor" }, "cricket")
     local host, guest = clients[1], clients[2]
@@ -3145,9 +3281,9 @@ Test("darts: the host picks a mode, and everyone sees and plays it", function()
     Run(3)
     Check(guest.ns.match.Current().state.mode == "cricket" and host.ns.match.Current().state.mode == "cricket",
         "the game isn't cricket")
-    Check(guest.env.MaliGuildGamesGamedarts.board.modeLine.text == "Cricket", "the board doesn't say which game")
+    Check(guest.env.MaliGuildGamesGamedarts.board.left.title.text == "CRICKET", "the board doesn't say which game")
     Check(not guest.ns.tables.Supported({ game = "darts", mode = "bowling", version = 1 }), "an unknown mode looks joinable")
-    Check(not guest.ns.tables.Supported({ game = "four", mode = "cricket", version = 1 }), "a mode on a game without modes")
+    Check(not guest.ns.tables.Supported({ game = "chess", mode = "cricket", version = 1 }), "a mode on a game without modes")
     local saved = host.env.MaliGuildGamesCharDB
     Check(saved.hosted.mode == "cricket", "the mode isn't saved for a reload")
 end)
@@ -3159,7 +3295,6 @@ Test("darts: the new table window offers modes only for games that have them", f
     a:Slash("")
     a:Button("New table"):Click()
     local window = a.env.MaliGuildGamesNewTable
-    Check(not window.mode.shown, "Four in a Row shouldn't offer modes")
     local function Pick(dropdown, label)
         dropdown:Click()
         for _, f in ipairs(a.frames) do
@@ -3170,8 +3305,10 @@ Test("darts: the new table window offers modes only for games that have them", f
         end
         error("no menu row " .. label)
     end
+    Pick(window.game, "Chess")
+    Check(not window.mode.shown, "Chess shouldn't offer modes")
     local height = window:GetHeight()
-    Check(not window.rulePanels.darts.shown, "darts rules shown for Four in a Row")
+    Check(not window.rulePanels.darts.shown, "darts rules shown for Chess")
     Pick(window.game, "Darts")
     Check(window.mode.shown and window.modeLabel.shown, "no mode picker for darts")
     Check(window.rulePanels.darts.shown and window:GetHeight() == height + 64, "no room made for the darts rules")
@@ -3206,8 +3343,8 @@ Test("darts: the host's table rules reach every player and the game", function()
     end
     Check(host.env.MaliGuildGamesCharDB.hosted.rules == "aim=hard,rounds=0", "rules not saved for a reload")
     local board = host.env.MaliGuildGamesGamedarts.board
-    Check(board.rules.text:find("Hard") and board.rules.text:find("No round limit"), "the board doesn't show the rules")
-    Check(board.round.text == "Round 1", "an unlimited game still counts to 20")
+    Check(board.right.aim.text == "Hard, no limit", "the board doesn't show the rules")
+    Check(board.right.round.text == "1", "an unlimited game still counts to 20")
 end)
 
 Test("darts: aim speed sets how fast the lines sweep", function()
@@ -3226,7 +3363,7 @@ Test("darts: aim speed sets how fast the lines sweep", function()
     Check(SweepAfter("hard", 0.77) == 1000 and SweepAfter("hard", 1.0) < 900, "hard isn't faster")
 end)
 
-Test("darts: calls pop up where the dart lands, sized by the hit", function()
+Test("darts: calls float up from where the dart lands, sized by the hit", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
@@ -3242,39 +3379,40 @@ Test("darts: calls pop up where the dart lands, sized by the hit", function()
         board:Update(state, 1, true, nil)
     end
     Land({ code = "T20", x = 0, y = 605, points = 60 })
-    local call = board.call
-    Check(call.shown and call.text.text == "Triple 20!  |cffd8d4cc60|r", "triple call: " .. tostring(call.text.text))
-    local point = call.points[1]
-    Check(point[2] == board.wall and math.abs(point[4] - 150) < 1 and math.abs(point[5] - (-150 + 605 * 140 / 1300 + 30)) < 1,
-        "the call isn't over the dart")
-    local _, tripleSize = call.text:GetFont()
+    local call, worth = Floating(board, "Triple 20!"), Floating(board, "60")
+    Check(call and call.big and worth and not worth.big, "triple call: " .. FloatTexts(board))
+    local x, y = 450, 292 - 605 * 249 / 1300
+    Check(math.abs(call.x - x) < 1 and math.abs(call.y - (y - 34)) < 1, "the call isn't over the dart")
+    Check(call.text == call.glide, "the call isn't made of gliding letters")
     local accent = a.ns.parts.Legible(a.ns.style.Color("accent"))
-    Check(math.abs(call.text.textColor[1] - accent[1]) < 1e-6, "a triple isn't in the accent color")
+    Check(math.abs(call.glide.color[1] - accent[1]) < 1e-6, "a triple isn't in the accent color")
+    local top = -call.text.points[1][5]
     Run(0.5)
-    Check(call.points[1][5] > point[5] + 5 and call.shown, "the call doesn't rise")
-    Run(1.2)
-    Check(not call.shown, "the call never fades")
+    Check(-call.text.points[1][5] < top - 2 and call.busy, "the call doesn't rise")
+    Run(1.7)
+    Check(not call.busy and not call.text.shown, "the call never fades")
     Land({ code = "S5", x = 0, y = -800, points = 5 })
-    local _, singleSize = call.text:GetFont()
-    Check(call.text.text == "5" and tripleSize >= singleSize + 5, "a single should be plain and smaller")
+    local single = Floating(board, "5")
+    Check(single and not single.big and not Floating(board, "Triple 20!"), "a single should be plain and smaller")
     local thrown = state.darts
-    thrown[3] = { code = "M", x = 0, y = 1190 }
+    thrown[3] = { code = "M", x = 0, y = 1290 }
     state.darts, state.last, state.lastTurn[1] = {}, { seat = 1, darts = thrown }, 5
     state.rng = state.rng + 1
     board:Update(state, 1, false, nil)
-    Check(call.text.text == "Miss" and call.points[1][5] <= -call:GetHeight() / 2 - 4, "a miss at the top runs off the board")
-    Check(board.summary.start and not board.summary.shown, "the turn summary should wait a moment")
+    local miss = Floating(board, "Miss")
+    Check(miss and miss.y >= 30, "a miss at the top runs off the board")
+    local summary = Floating(board, "Turn: 5")
+    Check(summary and summary.start > a.env.GetTime() and summary.text.alpha == 0, "the turn summary should wait a moment")
     Run(0.6)
-    Check(board.summary.shown and board.summary.text.text == "Turn: 5", "no turn summary: " .. tostring(board.summary.text.text))
+    Check(summary.text.alpha > 0.9, "no turn summary")
     state.darts = { { code = "DB", x = 0, y = 0, points = 50 } }
     state.rng = state.rng + 1
     board:Update(state, 1, true, nil)
-    Check(call.text.text == "Bullseye!  |cffd8d4cc50|r" and call.scale > 1.2, "the bull doesn't pop")
+    Check(Floating(board, "Bullseye!") and Floating(board, "Bullseye!").big, "the bull isn't big")
     state.darts, state.last, state.lastTurn[2] = {}, { seat = 2, bust = true, darts = { { code = "T20", x = 0, y = 605, bust = true } } }, "x"
     state.rng = state.rng + 1
     board:Update(state, 1, false, nil)
-    Run(0.6)
-    Check(board.summary.text.text == "Jester: Bust!", "bust summary: " .. tostring(board.summary.text.text))
+    Check(Floating(board, "Jester: Bust!"), "bust summary: " .. FloatTexts(board))
 end)
 
 Test("darts: what each dart did, in every mode", function()
@@ -3288,27 +3426,28 @@ Test("darts: what each dart did, in every mode", function()
     state.darts = { { code = "T20", x = 0, y = 605, closed = 20 } }
     state.rng = state.rng + 1
     board:Update(state, 1, true, nil)
-    Check(board.call.text.text == "Triple 20!  |cffd8d4ccClosed 20|r", "close: " .. board.call.text.text)
+    Check(Floating(board, "Triple 20!") and Floating(board, "Closed 20"), "close: " .. FloatTexts(board))
     state.darts[2] = { code = "D19", x = 0, y = 0, gave = 38, to = 2 }
     state.rng = state.rng + 1
     board:Update(state, 1, true, nil)
-    Check(board.call.text.text == "Double 19  |cffd8d4cc+38 to Jester|r", "cutthroat: " .. board.call.text.text)
+    Check(Floating(board, "Double 19") and Floating(board, "+38 to Jester"), "cutthroat: " .. FloatTexts(board))
     state.mode = "cricket"
     state.darts[3] = { code = "S18", x = 0, y = 0, points = 18 }
     state.rng = state.rng + 1
     board:Update(state, 1, true, nil)
-    Check(board.call.text.text == "18  |cffd8d4cc+18|r", "cricket points: " .. board.call.text.text)
+    Check(Floating(board, "18") and Floating(board, "+18"), "cricket points: " .. FloatTexts(board))
     state.mode = "301"
     state.darts = { { code = "T20", x = 0, y = 605, shut = true } }
     state.rng = state.rng + 1
     board:Update(state, 1, true, nil)
-    Check(board.call.text.text == "Triple 20!  |cffd8d4ccNo double yet|r", "301 before the double")
+    Check(Floating(board, "No double yet"), "301 before the double: " .. FloatTexts(board))
 end)
 
-Test("darts: X marks instead of darts", function()
+Test("darts: X marks or dots instead of darts, in the board's colors or the basic ones", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
+    a.ns.SetGameOption("darts", "room", "tavern")
     a.ns.tables.CreatePractice("darts", "easy", "501")
     Run(1)
     local board = a.env.MaliGuildGamesGamedarts.board
@@ -3316,12 +3455,79 @@ Test("darts: X marks instead of darts", function()
     match.state.darts = { { code = "T20", x = 0, y = 605 }, { code = "S1", x = 200, y = 700 } }
     board:Update(match.state, 1, true, nil)
     local dart = board.darts[1]
-    Check(dart.shown and dart.body.shown and not dart.mark.shown, "darts by default")
+    Check(dart.shown and dart.body.shown and not dart.mark.shown and not dart.dot[2].shown, "darts by default")
     a.ns.SetGameOption("darts", "dartStyle", "marks")
     Run(0.1)
     Check(dart.shown and dart.mark.shown and not dart.body.shown and not dart.flight.shown, "no X mark")
-    Check(dart.mark.texture:find("hit%-x$") and math.abs(dart.mark.vertex[1] - 0.92) < 1e-6, "mark not in the seat's color")
+    Check(dart.mark.texture:find("hit%-x$") and math.abs(dart.mark.vertex[1] - 0.86) < 1e-6
+        and math.abs(dart.mark.vertex[2] - 0.5) < 1e-6, "mark not in the tavern board's first color")
     Check(board.darts[2].mark.shown and not board.darts[3].shown, "wrong number of marks")
+    a.ns.SetGameOption("darts", "dartColors", "basic")
+    Run(0.1)
+    Check(math.abs(dart.mark.vertex[1] - 0.92) < 1e-6 and math.abs(dart.mark.vertex[2] - 0.3) < 1e-6,
+        "basic colors not used")
+    local swatch = board.left.swatches[1]
+    Check(swatch.shown and math.abs(swatch.color[1] - 0.92) < 1e-6 and not board.left.swatches[3].shown,
+        "no color under the chalk name")
+    a.ns.SetGameOption("darts", "dartStyle", "dots")
+    Run(0.1)
+    Check(dart.shown and dart.dot[1].shown and dart.dot[2].shown and dart.dot[3].shown and not dart.mark.shown
+        and not dart.body.shown, "no dot")
+    Check(dart.dot[2].texture:find("dot%-fill$") and math.abs(dart.dot[2].vertex[1] - 0.92) < 1e-6, "dot not tinted")
+    Check(dart.dot[1].w == 14 and dart.dot[1].points[1][1] == "CENTER", "dot not centered on the hit")
+end)
+
+Test("darts: real-size darts, and player colors that follow the board", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("darts", "easy", "cricket")
+    Run(1)
+    local board = a.env.MaliGuildGamesGamedarts.board
+    local match = a.ns.match.Current()
+    match.state.darts = { { code = "T20", x = 0, y = 605 } }
+    board:Update(match.state, 1, true, nil)
+    Run(1)
+    local dart = board.darts[1]
+    Check(math.abs(dart.w - 498 * 64 / 404) < 1e-6 and dart.w == dart.h, "the dart isn't real size: " .. tostring(dart.w))
+    Check(dart.body.texture:find("dart$") and dart.flight.texture:find("dart%-flight$"), "wrong dart art")
+    match.state.darts[2] = { code = "S1", x = 200, y = 700 }
+    match.state.rng = match.state.rng % 1000 + 7
+    board.ring = { x = 450 + 200 * 249 / 1300, y = 292 - 700 * 249 / 1300, start = a.env.GetTime() }
+    board:Update(match.state, 1, true, nil)
+    Check(board.halo.shown and board.darts[1].shown and not board.darts[2].shown, "the dart didn't wait for its ring")
+    Run(0.3)
+    Check(board.darts[2].shown, "the dart never came")
+    Run(1)
+    local swatch = board.left.swatches
+    local function Seat(n) return swatch[n].color end
+    local expect = {
+        { "classic", { 0.86, 0.2, 0.18 }, { 0.22, 0.4, 0.88 } },
+        { "fel", { 0.5, 0.95, 0.25 }, { 0.68, 0.42, 0.96 } },
+        { "frost", { 0.86, 0.2, 0.26 }, { 0.98, 0.8, 0.3 } },
+    }
+    local function Same(a1, b1)
+        return math.abs(a1[1] - b1[1]) < 1e-6 and math.abs(a1[2] - b1[2]) < 1e-6 and math.abs(a1[3] - b1[3]) < 1e-6
+    end
+    for _, case in ipairs(expect) do
+        a.ns.SetGameOption("darts", "board", case[1])
+        Run(0.1)
+        Check(Same(dart.flight.vertex, case[2]), case[1] .. ": flights not in the board's colors")
+        Check(swatch[1].shown and Same(Seat(1), case[2]) and Same(Seat(2), case[3]) and not swatch[3].shown,
+            case[1] .. ": no dart color under the chalk names")
+        local names = board.left.names
+        Check(Same(names[1].shown.color, { 0.4375, 0.835, 0.94 })
+            and Same(names[2].shown.color, { 0.7525, 0.8725, 0.5875 }), case[1] .. ": names aren't in class colors")
+    end
+    a.ns.SetGameOption("darts", "board", "room")
+    a.ns.SetGameOption("darts", "room", "felden")
+    Run(0.1)
+    Check(Same(Seat(1), expect[2][2]), "matching the room's board doesn't bring its colors")
+    a.ns.SetGameOption("darts", "dartColors", "basic")
+    Run(0.1)
+    Check(Same(Seat(1), { 0.92, 0.3, 0.26 }) and Same(Seat(2), { 0.3, 0.56, 0.95 })
+        and Same(dart.flight.vertex, { 0.92, 0.3, 0.26 }), "basic colors don't reach the dashes and flights")
+    Check(Same(board.left.names[1].shown.color, { 0.4375, 0.835, 0.94 }), "the name color followed the darts")
 end)
 
 Test("darts: quick throwing doesn't swamp the channel or hold up chat", function()
@@ -3374,6 +3580,130 @@ Test("darts: three players over the network, cricket to the end, all in step", f
     for _, client in ipairs(clients) do
         Check(client.throttled == 0, client.name .. " hit the server's message limit")
     end
+end)
+
+Test("darts: the room fills the window, with the chat on glass under the cabinet", function()
+    local clients = DartsTable({ "Mali Gnosis", "Ithras Grimvalor" }, "501")
+    clients[1].ns.SetGameOption("darts", "room", "tavern")
+    clients[1].ns.tables.Start()
+    Run(3)
+    local a = clients[1]
+    local window = a.env.MaliGuildGamesGamedarts
+    local board, layout = window.board, window.layout
+    Check(layout and layout.glass, "darts didn't take the full-window layout")
+    local glass = layout.glass
+    for _, key in ipairs({ "status", "chatPanel", "chatInput" }) do
+        Check(window[key].parent == glass, key .. " isn't on the glass")
+    end
+    for _, key in ipairs({ "resign", "rematch", "offer", "accept", "decline", "stop", "ask" }) do
+        Check(window[key].parent == window, key .. " isn't up in the title bar")
+    end
+    local highest = 0
+    for _, f in ipairs(Tree(board)) do highest = math.max(highest, f:GetFrameLevel()) end
+    Check(glass:GetFrameLevel() > highest, "the board draws over the chat")
+    local corner = glass.points[2]
+    Check(corner[1] == "BOTTOMRIGHT" and corner[2] <= -16 and corner[3] >= 16, "the glass covers the resize grip")
+    for _, frame in ipairs({ window.chatInput, window.chatPanel, window.chat }) do
+        Check(frame:GetFrameLevel() > glass:GetFrameLevel(), "something on the glass draws under it")
+    end
+    a.ns.ui.Front(window)
+    highest = 0
+    for _, f in ipairs(Tree(board)) do highest = math.max(highest, f:GetFrameLevel()) end
+    Check(glass:GetFrameLevel() > highest and window.chat:GetFrameLevel() > glass:GetFrameLevel(),
+        "bringing the window forward put the board over the chat")
+    Check(not board.room.mouse and not glass.mouse, "the room or the glass would block dragging the window")
+    Check(not window.chatPanel.maliFill, "a second dark box behind the chat")
+
+    local today = { math.floor((900 + 28) * 0.6), math.floor(584 * 0.6 + 48 + 78 + 124) }
+    Check(window.bounds[1] <= today[1] and window.bounds[2] <= today[2], "the window can't shrink as far as before")
+    local function Reach()
+        local p = board.room.wall.points
+        return -p[1][4], p[1][5], p[2][4], -p[2][5]
+    end
+    window:SetSize(1600, 900)
+    local width, height = 1600 - 12, 900 - 40 - 6
+    local space = 900 - (board.height * 0.6 + 40 + 6) - (window.bounds[2] - (board.height * 0.6 + 40 + 6)) + 0
+    local scale = board.scale
+    Check(math.abs(scale - math.min(width / 900, (height - (window.bounds[2] - math.floor(584 * 0.6) - 46)) / 584)) < 0.02,
+        "the board isn't as big as the window allows: " .. scale)
+    local left, top, right, bottom = Reach()
+    Check(math.abs(left - ((width - 900 * scale) / 2 / scale + 1)) < 1e-6 and left == right and left > 100,
+        "the wall doesn't reach the window's sides: " .. left)
+    Check(math.abs((top + 584 + bottom - 2) * scale - height) < 1e-6, "the wall doesn't reach the top and bottom")
+    local coords = board.room.wall.coords
+    Check(math.abs(coords[1] + left / 192) < 1e-6 and math.abs(coords[3] + top / 192) < 1e-6,
+        "the wall's boards don't line up with the room's own")
+    local lamp = board.room.lamps[2].halo.points
+    local lampLeft = lamp[1][4]
+    local function EdgeWidth()
+        local p = board.room.vignette[1].points
+        return p[2][4] - p[1][4], p[1][5] - p[2][5]
+    end
+    local wideAcross, wideDown = EdgeWidth()
+    window:SetSize(1000, 900)
+    Check(board.room.lamps[2].halo.points[1][4] == lampLeft, "the lamps move with the window")
+    local across, down = EdgeWidth()
+    Check(across == wideAcross and down == wideDown and math.abs(across - 0.32 * board.room:GetWidth()) < 1e-6,
+        "the dark edges change width with the window")
+    local _, _, _, narrowBottom = Reach()
+    Check(narrowBottom > 0, "the wall stops above the chat")
+
+    window:SetSize(9000, 9000)
+    window:ApplyBounds()
+    Check(window:GetWidth() <= 1920 - 20 and window:GetHeight() <= 1080 - 20, "the window can grow past the screen")
+end)
+
+Test("Hold'em takes the full window too, with its chat over the table's room", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("holdem", "normal", "cash", { chips = "1000", blinds = "10" }, 3)
+    Run(2)
+    local window = a.env.MaliGuildGamesGameholdem
+    Check(window and window.layout and window.status.parent == window.layout.glass, "Hold'em isn't full-window")
+    a.ns.ui.Front(window)
+    local highest = 0
+    for _, f in ipairs(Tree(window.board)) do highest = math.max(highest, f:GetFrameLevel()) end
+    Check(window.layout.glass:GetFrameLevel() > highest, "Hold'em's table draws over the chat")
+    window:SetSize(1600, 900)
+    Check(window.board.room.reach[1] > 50, "the room doesn't fill the window")
+end)
+
+Test("darts: four on one chalkboard: letters that tell players apart, marks and points in their columns", function()
+    local clients = DartsTable({ "Mali Gnosis", "Ithras Grimvalor", "Mina Vale", "Ilsa Thorn" }, "cricket")
+    clients[1].ns.tables.Start()
+    Run(3)
+    local a = clients[1]
+    local board = a.env.MaliGuildGamesGamedarts.board
+    local match = a.ns.match.Current()
+    local state = match.state
+    state.scores = { 120, 135, 7, 250 }
+    for seat = 1, 4 do state.marks[seat][20], state.marks[seat][25] = 3, 2 end
+    board:Update(state, 1, true, nil)
+    local left = board.left
+    local letters = {}
+    for column = 1, 4 do letters[column] = left.names[column].text end
+    Check(table.concat(letters, ",") == "Ma,It,Mi,Il", "initials that clash: " .. table.concat(letters, ","))
+    local xs = {}
+    for column = 1, 4 do xs[column] = left.names[column].shown.points[1][4] end
+    for column = 1, 4 do
+        local mark = left.marks[column][1]
+        local gap = column % 2 == 1 and xs[column + 1] - xs[column] or xs[column] - xs[column - 1]
+        Check(mark.shown and mark.w <= gap - 2, "a Cricket mark wider than its column: " .. mark.w .. " in " .. gap)
+    end
+    for _, pair in ipairs({ { 1, 2 }, { 3, 4 } }) do
+        local p, q = left.points[pair[1]], left.points[pair[2]]
+        local px, qx = p.shown.points[1][4], q.shown.points[1][4]
+        local py, qy = p.shown.points[1][5], q.shown.points[1][5]
+        Check(py ~= qy or (p:Width() + q:Width()) / 2 < qx - px, "two scores run into each other")
+    end
+    state.scores = { 5, 6, 7, 8 }
+    board:Update(state, 1, true, nil)
+    Check(left.points[2].shown.points[1][5] == left.points[1].shown.points[1][5], "short scores dropped a line anyway")
+    state.result = { winner = 2, reason = "out" }
+    board:Update(state, 1, false, state.result)
+    Check(board.right.dart.label.text == "WINNER" and board.right.dart.text == "Ithras" and not left.arrow.shown,
+        "the chalkboard doesn't name the winner")
 end)
 
 Test("darts: 301 for four, with someone leaving partway", function()
@@ -3439,6 +3769,7 @@ Test("darts: the sliders throw where they stop", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
+    a.ns.SetGameOption("darts", "room", "tavern")
     a.ns.tables.CreatePractice("darts", "easy", "501")
     Run(1)
     local window = a.env.MaliGuildGamesGamedarts
@@ -3447,41 +3778,68 @@ Test("darts: the sliders throw where they stop", function()
     Run(0.4)
     Check(board.aim and board.aim.phase == "x" and board.lineX.shown and board.markerX.shown and not board.lineY.shown,
         "the across line isn't sweeping")
-    Check(a:Text("click to stop the line"), "no hint to click")
+    Check(board.right.dart.label.text == "DART" and board.right.dart.text == "1 of 3", "no dart count on the chalkboard")
+    Check(board.left.arrow.shown and board.left.arrow.points[1][4] == board.left.names[1].shown.points[1][4],
+        "the arrow isn't over my name")
     local x1 = board.markerX.points[1][4]
     Run(0.3)
     Check(board.markerX.points[1][4] ~= x1, "the line isn't moving")
-    board.wall.scripts.OnMouseDown(board.wall)
+    board.target.scripts.OnMouseDown(board.target)
     local stopX = board.aim.x
     Check(board.aim.phase == "y" and board.lineY.shown and board.markerY.shown, "the up-and-down line didn't start")
     Run(0.3)
     local y = board:Sweep("y")
-    board.wall.scripts.OnMouseDown(board.wall)
+    board.target.scripts.OnMouseDown(board.target)
+    local thrownAt = a.env.GetTime()
     local state = a.ns.match.Current().state
     Check(#state.darts == 1 and not board.aim, "no dart thrown")
     local dart = state.darts[1]
     Check(math.abs(dart.x - (stopX - 500) * 12 / 5) <= 63, "the dart strayed from the across stop")
     Check(math.abs(dart.y - (500 - y) * 12 / 5) <= 63 + 12, "the dart strayed from the up-and-down stop")
-    Check(board.call.shown and board.call.text.text ~= "", "no call for the dart")
+    local reach = 1200 * 249 / 1300 / 500
+    local ringX, ringY = 450 + (stopX - 500) * reach, 292 + (y - 500) * reach
+    local halo = board.halo
+    Check(halo.shown and halo.texture:find("aim%-ring$") and halo.blend == "ADD", "no ring where the lines crossed")
+    Check(math.abs(halo.points[1][4] - ringX) < 1e-6 and math.abs(halo.points[1][5] + ringY) < 1e-6,
+        "the ring isn't at the crossing")
+    Check(not board.darts[1].shown, "the dart landed before the ring had a moment")
+    local glow = halo.vertex
+    Check(math.abs(glow[1] - 1) < 1e-6 and math.abs(glow[2] - 0.67) < 1e-6, "the ring isn't the tavern board's glow")
+    Check(#board.floats > 0 and board.floats[1].start > a.env.GetTime(), "the call doesn't wait for the dart")
+    local px, py = 450 + dart.x * 249 / 1300, 292 - dart.y * 249 / 1300
+    Check(math.sqrt((px - ringX) ^ 2 + (py - ringY) ^ 2) <= 85 * 249 / 1300 + 0.5, "the dart landed outside its ring")
+    Run(0.3)
     if dart.code ~= "M" then
         Check(board.flying and board.darts[1].shown, "the dart didn't fly in")
     end
-    Run(0.5)
+    Check(halo.shown, "the ring went before the dart landed")
+    while a.env.GetTime() < thrownAt + 0.5 - 1e-9 do Run(0.05) end
+    Check(halo.shown and halo.vertex[4] < 1 and not board.aim, "the ring doesn't fade out before the next aim")
+    Run(0.25)
+    Check(not halo.shown and not board.ring, "the ring stayed")
     Check(not board.flying and board.aim and board.aim.phase == "x", "the next dart isn't ready")
     for _ = 1, 2 do
-        board.wall.scripts.OnMouseDown(board.wall)
-        board.wall.scripts.OnMouseDown(board.wall)
-        Run(0.5)
+        board.target.scripts.OnMouseDown(board.target)
+        board.target.scripts.OnMouseDown(board.target)
+        Run(0.8)
     end
     state = a.ns.match.Current().state
     Check(state.turn == 2 and #state.last.darts >= 1, "three darts didn't end the turn")
     Check(not board.aim and not board.lineX.shown, "the sliders sweep on Jester's turn")
-    Check(a:Text("Jester is throwing"), "status doesn't say whose turn")
-    board.wall.scripts.OnMouseDown(board.wall)
-    Check(a.ns.match.Current().state.turn == 2, "threw on Jester's turn")
+    local arrow = board.left.arrow
+    Check(arrow.shown and arrow.points[1][4] == board.left.names[2].shown.points[1][4]
+        and board.left.names[1].shown.alpha < 1 and board.left.names[2].shown.alpha == 1, "the chalk doesn't show whose turn")
+    local before = #a.ns.match.Current().state.darts
+    board.target.scripts.OnMouseDown(board.target)
+    board.target.scripts.OnMouseDown(board.target)
+    Check(a.ns.match.Current().state.turn == 2 and #a.ns.match.Current().state.darts == before, "threw on Jester's turn")
+    for _ = 1, 30 do
+        Run(0.1)
+        Check(not board.halo.shown, "a ring for Jester's throw")
+    end
 end)
 
-Test("darts: scoreboards, finishes, boards and walls", function()
+Test("darts: chalkboard scores, finishes, rooms and boards", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
@@ -3491,14 +3849,26 @@ Test("darts: scoreboards, finishes, boards and walls", function()
     local match = a.ns.match.Current()
     match.state.scores[1], match.state.turnStart = 100, 100
     board:Update(match.state, 1, true, nil)
-    Check(a:Text("Finish: T20  D20"), "no finish suggested at 100")
-    Check(board.rows[1].score.text == "100" and board.rows[2].score.text == "501", "remaining scores")
-    Check(board.face.texture:find("board%-classic$") and board.wall.surface.texture:find("oak$"), "default board and wall")
-    a.ns.SetGameOption("darts", "board", "fel")
-    a.ns.SetGameOption("darts", "wall", "felt-green")
+    Check(board.right.finish.text == "T20  D20", "no finish suggested at 100: " .. tostring(board.right.finish.text))
+    Check(board.left.title.text == "501", "the board isn't headed 501")
+    local totals = board.left.totals
+    Check(totals[1][1].text == "501" and totals[1][2].text == "100" and board.left.strikes[1][1].shown
+        and not board.left.strikes[1][2].shown, "the old total isn't crossed out under the new one")
+    Check(totals[2][1].text == "501" and not totals[2][2].text, "Jester's column")
+    Check(board.left.names[2].text == "Jester" and board.left.names[1].text == "Mali", "names on the chalkboard")
+    Check(board.face.texture:find("board%-fel$") and board.cabinet.texture:find("cabinet%-felden$")
+        and board.room.wall.texture:find("room%-stone$"), "the fel den isn't the default")
+    a.ns.SetGameOption("darts", "room", "gone")
     Run(0.1)
-    Check(board.face.texture:find("board%-fel$") and board.wall.surface.texture:find("felt%-green$"), "options not applied")
-    Check(not board.grid.shown and board.rows[1].shown, "501 shows the cricket grid")
+    Check(board.cabinet.texture:find("cabinet%-felden$"), "an unknown saved room didn't fall back to the Fel Den")
+    a.ns.SetGameOption("darts", "room", "lounge")
+    Run(0.1)
+    Check(board.face.texture:find("board%-mali$") and board.cabinet.texture:find("cabinet%-lounge$")
+        and board.doors[1].texture:find("door%-lounge$"), "the board and cabinet don't follow the room")
+    Check(board.doors[2].coords[1] == 1 and board.doors[2].coords[2] == 0, "the right door isn't mirrored")
+    a.ns.SetGameOption("darts", "board", "fel")
+    Run(0.1)
+    Check(board.face.texture:find("board%-fel$") and board.cabinet.texture:find("cabinet%-lounge$"), "a chosen board")
 
     a.ns.tables.Leave()
     Run(1)
@@ -3508,12 +3878,133 @@ Test("darts: scoreboards, finishes, boards and walls", function()
     match.state.marks[1][20], match.state.marks[1][19], match.state.marks[1][18] = 1, 2, 3
     match.state.scores[1] = 57
     board:Update(match.state, 1, true, nil)
-    local cells = board.grid.cells[1]
-    Check(board.grid.shown and not board.rows[1].shown, "cricket shows the 501 rows")
-    Check(cells[1].shown and cells[1].texture:find("mark%-1$") and cells[2].texture:find("mark%-2$")
-        and cells[3].texture:find("mark%-3$") and not cells[4].shown, "marks wrong")
-    Check(board.grid.points[1].text == "57", "points wrong")
-    Check(board.finish.text == "", "a finish shown in cricket")
+    local marks = board.left.marks[1]
+    local function Row(mark) return math.floor(mark.coords[3] * 4 + 0.5) + 1 end
+    Check(marks[1].shown and Row(marks[1]) == 1 and Row(marks[2]) == 2 and Row(marks[3]) == 3 and not marks[4].shown,
+        "marks wrong")
+    Check(marks[1].texture:find("chalk%-marks$"), "the marks aren't chalk")
+    Check(board.left.points[1].text == "57", "points wrong")
+    for _, divider in ipairs(board.left.dividers) do Check(not divider.shown, "a line down the Cricket board") end
+    Check(board.left.title.text == "CRICKET" and board.left.labels[7].text == "BULL", "the printed board")
+    Check(board.right.finish.label.text == "STILL OPEN" and board.right.finish.text == "20 19 17 16 15 B",
+        "what's still open: " .. tostring(board.right.finish.text))
+end)
+
+Test("darts: the board hangs centered in its cabinet, and the moving parts slide", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("darts", "easy", "501")
+    Run(1)
+    local board = a.env.MaliGuildGamesGamedarts.board
+    Check(board.width == 900 and board.height == 584, "not the cabinet's size")
+    Check(not board.plates and board.target.points[1][1] == "ALL" and board.target.points[1][2] == board,
+        "clicks don't cover the whole picture")
+    local face, cab = board.face.points[1], board.cabinet.points[1]
+    Check(face[4] == cab[4] and face[5] == cab[5] and board.face.w == board.face.h, "the board is off center or oval")
+    local x, y = board.trackX.points[1], board.trackY.points[1]
+    Check(-x[5] > -face[5] + board.face.h / 2 and -x[5] < -cab[5] + board.cabinet.h / 2 - 14,
+        "the across track isn't between the board and the cabinet's edge")
+    Check(y[4] > face[4] + board.face.w / 2 and y[4] < cab[4] + board.cabinet.w / 2 - 14,
+        "the up-and-down track isn't between the board and the cabinet's edge")
+    for _, part in ipairs({ board.lineX, board.lineY, board.markerX, board.markerY, board.darts[1].body,
+        board.darts[1].flight, board.darts[1].mark }) do
+        Check(part.snap == false, "a moving part still snaps to whole pixels")
+    end
+end)
+
+Test("darts: chalk names, with plain text for a letter the chalk lacks", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("darts", "easy", "501")
+    Run(1)
+    local board = a.env.MaliGuildGamesGamedarts.board
+    local name = board.left.names[1]
+    Check(name.shown == name.glide and name.glide.letters[1].texture:find("chalk%-14$"), "names aren't in chalk")
+    local total = board.left.totals[1][1]
+    Check(total.shown == total.glide and total.glide.letters[1].texture:find("chalk%-18$"), "the total isn't big chalk")
+    local glide = a.ns.cards.Glide(board, a.ns.chalkGlyphs)
+    Check(glide:SetText("Ellie", 14), "a plain name")
+    local l1, l2 = glide.letters[2].coords, glide.letters[3].coords
+    Check(l1[1] ~= l2[1] or l1[3] ~= l2[3], "the second l is the same picture as the first")
+    Check(not glide:SetText("Ŝam", 14) and not glide:SetText("Mali", 18), "letters the chalk sheets lack")
+    name:Set("Ŝam", 14, 100, 100)
+    Check(name.shown == name.plain and name.plain.text == "Ŝam", "no fallback for a letter the chalk lacks")
+end)
+
+Test("darts: voices for the bull, a 180, a bust and the win, over the shared voice message", function()
+    local a, b = Client("Mali Gnosis"), Client("Ithras Grimvalor")
+    a.race, a.sex = 7, 3
+    b.race, b.sex = 8, 2
+    a:Login()
+    b:Login()
+    Run(10)
+    a.ns.tables.Create("darts", true, true, "501")
+    Run(3)
+    b.ns.tables.Sit(a.ns.tables.Mine().id, 0)
+    Run(3)
+    a.ns.tables.Start()
+    Run(4)
+    local t = a.ns.tables.Mine()
+    local race, sex = a.ns.voices.Of(t, 2)
+    Check(race == 8 and sex == 0, "Ithras's voice didn't reach Mali: " .. tostring(race))
+    local tb = b.ns.tables.Where(b.ns.player)
+    race, sex = b.ns.voices.Of(tb, 1)
+    Check(race == 7 and sex == 1, "Mali's voice didn't reach Ithras")
+    local sent = 0
+    for _, message in ipairs(a.sent) do
+        if message.text:match("^%d+:VOICE") then
+            sent = sent + 1
+            Check(message.chatType == "WHISPER", "a voice went out on " .. message.chatType)
+        end
+    end
+    Check(sent >= 1, "no voice message")
+    local board = a.env.MaliGuildGamesGamedarts.board
+    local state = a.ns.match.Current().state
+    local kits = {}
+    for emote, races in pairs(a.ns.voiceKits) do kits[races[7][2]] = emote end
+    local function Heard()
+        local list = {}
+        for _, v in ipairs(a.voiceLog or {}) do list[#list + 1] = kits[v.id] or "?" end
+        return table.concat(list, ",")
+    end
+    a.voiceLog = {}
+    state.darts = { { code = "DB", x = 0, y = 0, points = 50 } }
+    state.rng = state.rng + 1
+    board:Update(state, 1, true, nil)
+    Check(Heard() == "cheer", "no cheer for the bull: " .. Heard())
+    Run(4)
+    a.voiceLog = {}
+    local thrown = { { code = "T20", x = 0, y = 605 }, { code = "T20", x = 0, y = 605 }, { code = "T20", x = 0, y = 605 } }
+    state.darts, state.last, state.lastTurn[1] = {}, { seat = 1, darts = thrown }, 180
+    state.rng = state.rng + 1
+    board:Update(state, 1, false, nil)
+    Check(Heard() == "cheer", "no cheer for 180: " .. Heard())
+    Run(4)
+    a.voiceLog = {}
+    state.last, state.lastTurn[1] = { seat = 1, bust = true, darts = { { code = "T20", x = 0, y = 605, bust = true } } }, "x"
+    state.rng = state.rng + 1
+    board:Update(state, 1, false, nil)
+    Check(Heard() == "sigh", "no sigh for the bust: " .. Heard())
+    Run(4)
+    a.voiceLog = {}
+    state.last = { seat = 1, darts = { { code = "D20", x = 0, y = 0 } } }
+    state.result = { winner = 1, reason = "out" }
+    state.rng = state.rng + 1
+    board:Update(state, 1, false, state.result)
+    Run(2)
+    Check(Heard():find("thank"), "no thanks from the winner: " .. Heard())
+    a.voiceLog = {}
+    board:Update(state, 1, false, state.result)
+    Run(2)
+    Check(Heard() == "", "the win spoke twice")
+    a.ns.SetGameOption("darts", "voices", false)
+    state.result = nil
+    state.darts = { { code = "DB", x = 0, y = 0, points = 50 } }
+    state.rng = state.rng + 1
+    board:Update(state, 1, true, nil)
+    Check(Heard() == "", "voices with the option off")
 end)
 
 -- One player's guild messages never arrive; whispers still work both ways.
@@ -3524,19 +4015,13 @@ local function Muffle(client)
     end
 end
 
-local function PlayFour(a, b, limit)
+local function PlayMate(a, b, limit)
     for _ = 1, limit do
         local match = a.ns.match.Current()
         if not match or match.result then break end
-        local turn = a.ns.games.four.Turn(match.state)
+        local turn = a.ns.games.chess.Turn(match.state)
         local mover = a.ns.match.MySeat() == turn and a or b
-        local state = mover.ns.match.Current().state
-        for column = 1, 7 do
-            if mover.ns.games.four.Legal(state, turn, tostring(column)) then
-                mover.ns.match.Play(tostring(column))
-                break
-            end
-        end
+        mover.ns.match.Play(MATE[#mover.ns.match.Current().state.moves + 1])
         Run(1)
     end
 end
@@ -3559,7 +4044,7 @@ Test("guild messages that never arrive: found, and whispered instead", function(
     Check(Lines(story, "lobby"):find("loud and clear"), "Mali's lobby chat lost")
     Check(select(2, Lines(mali, "lobby"):gsub("can you hear me", "")) == 1, "Story's line shown twice")
 
-    mali.ns.tables.Create("four", true, true)
+    mali.ns.tables.Create("chess", true, true)
     Run(3)
     local id = mali.ns.tables.Mine().id
     Check(story.ns.tables.Get(id), "Story can't see Mali's table")
@@ -3570,7 +4055,7 @@ Test("guild messages that never arrive: found, and whispered instead", function(
     story.ns.chat.Send("table", "good luck")
     Run(2)
     Check(Lines(mali, "table"):find("good luck"), "Story's table chat lost")
-    PlayFour(mali, story, 60)
+    PlayMate(mali, story, 60)
     Run(3)
     Check(mali.ns.match.Current().result, "the game never finished")
     Check(Board(mali) == Board(story), "boards differ")
@@ -3625,7 +4110,7 @@ Test("the report and player list explain a guildmate who's whispered", function(
     Check(mali:Said("Storyhunter Xp 0.1%-test8: guild channel works; heard on guild never, by whisper"), "Mali's view: " .. table.concat(mali.out, " | "):sub(-600))
     story:Slash("")
     Run(1)
-    Check(story:Text("Hearth & Halberd Lobby"), "lobby chat isn't named for the guild")
+    Check(story:Text("^Guild Lobby: Hearth & Halberd$"), "lobby chat isn't named for the guild")
     local row = Find(story, function(f) return f.player == "Mali Gnosis" and f.avatar end)
     row.scripts.OnEnter(row)
     local tip = table.concat(story.base.GameTooltip.tipLines or {}, " | ")
@@ -3645,13 +4130,198 @@ Test("a lobby line that arrives twice shows once", function()
     Check(select(2, Lines(b, "lobby"):gsub("just once", "")) == 1, "shown twice")
 end)
 
+Test("friends without a guild: they find each other, learn their full names, see the open table, sit and play", function()
+    local a = Client("Mali Gnosis", { guild = false, friends = { "Bo Stonefist" } })
+    local b = Client("Bo Stonefist", { guild = false, friends = { "Mali Gnosis" } })
+    a:Login()
+    b:Login()
+    Run(12)
+    Check(a.ns.player == "Mali Gnosis" and b.ns.player == "Bo Stonefist", "full names not learned: "
+        .. tostring(a.ns.player) .. ", " .. tostring(b.ns.player))
+    Check(a.ns.peers["Bo Stonefist"] and b.ns.peers["Mali Gnosis"], "friends didn't find each other")
+    Check(a.ns.tables.Create("chess", true, true), "a player without a guild couldn't host")
+    Run(3)
+    local id = a.ns.tables.Mine().id
+    Check(b.ns.tables.Get(id), "the friend didn't see the open table")
+    Check(a:Count("TABLE") > 0 and #a.sent > 0, "nothing was sent")
+    for _, message in ipairs(a.sent) do
+        Check(message.chatType ~= "GUILD", "a player without a guild used the guild channel")
+    end
+    Check(b.ns.tables.Sit(id, 0), "the friend couldn't sit")
+    Run(3)
+    Check(Seats(a, id) == "Mali Gnosis,Bo Stonefist", "not seated: " .. Seats(a, id))
+    Check(a.ns.tables.Start(), "the game didn't start")
+    Run(2)
+    Moves(a, b, Line(OPENING, 1, 4))
+    Check(Board(a) == Board(b) and Board(a) ~= nil, "the boards disagree")
+    a.ns.tables.Create("chess", false, true)
+end)
+
+Test("friends are the WoW friends list: online ones found, ones seen with the addon remembered while away", function()
+    local a = Client("Mali Gnosis", { guild = false, friends = { "Cy Lightfoot", "Dain Ironvow", "Sela Moss" } })
+    local c = Client("Cy Lightfoot", { guild = false, friends = { "Mali Gnosis" } })
+    a:Login()
+    c:Login()
+    Run(10)
+    Check(a.ns.friends.IsOnline("Cy Lightfoot") and a.ns.peers["Cy Lightfoot"], "Cy isn't online with the addon")
+    Check(not a.ns.friends.Add and not a.ns.friends.Remove, "the addon still keeps its own friends list")
+    Check(#a.ns.friends.Offline() == 0, "friends never seen with the addon listed as offline: "
+        .. table.concat(a.ns.friends.Offline(), ","))
+    c.online = false
+    Fire(a, "FRIENDLIST_UPDATE")
+    Run(2)
+    Check(not a.ns.friends.IsOnline("Cy Lightfoot"), "Cy still online")
+    Check(table.concat(a.ns.friends.Offline(), ",") == "Cy Lightfoot", "Cy isn't remembered while away")
+    local a2 = Client("Mali Gnosis", { guild = false, friends = { "Cy Lightfoot", "Dain Ironvow", "Sela Moss" } })
+    a2.env.MaliGuildGamesDB = a.env.MaliGuildGamesDB
+    a2:Login()
+    Run(10)
+    Check(table.concat(a2.ns.friends.Offline(), ",") == "Cy Lightfoot", "Cy forgotten after a reload")
+    Check(#a.systemShown == 0, "the game's offline line reached chat: " .. table.concat(a.systemShown, " | "))
+end)
+
+Test("friends: a friends list with only first names still knows them by their full names", function()
+    local a = Client("Mali Gnosis", { guild = false, friends = { "Bo" } })
+    local b = Client("Bo Stonefist", { guild = false, friends = { "Mali Gnosis" } })
+    a:Login()
+    b:Login()
+    Run(12)
+    Check(a.ns.friends.Is("Bo Stonefist") and a.ns.friends.IsOnline("Bo Stonefist"), "Bo isn't a friend by his full name")
+    Check(table.concat(a.ns.friends.Online(), ",") == "Bo Stonefist", "the friend didn't take his full name: "
+        .. table.concat(a.ns.friends.Online(), ","))
+    Check(b.ns.tables.Create("chess", true, true), "no table")
+    Run(3)
+    Check(a.ns.tables.Get(b.ns.tables.Mine().id), "the friend's open table didn't reach a first-name friends list")
+    local c = Client("Cy Lightfoot", { guild = false, friends = { "Bo Stonefist" } })
+    c:Login()
+    Run(10)
+    Check(not c.ns.friends.Is("Bo"), "a first name alone matches a full-name friend")
+end)
+
+Test("a friend's friend: invited by a seated player, sits at a host who doesn't know them, and chats", function()
+    local mali = Client("Mali Gnosis", { friends = { "Bo Stonefist" } })
+    local bo = Client("Bo Stonefist", { guild = false, friends = { "Mali Gnosis", "Cy Lightfoot" } })
+    local cy = Client("Cy Lightfoot", { guild = false, friends = { "Bo Stonefist" } })
+    mali:Login()
+    bo:Login()
+    cy:Login()
+    Run(12)
+    Check(mali.ns.tables.Create("holdem", false, true, "cash", { chips = "1000", blinds = "10" }), "no table")
+    Run(3)
+    local id = mali.ns.tables.Mine().id
+    Check(not cy.ns.tables.Get(id), "a stranger saw a private table")
+    Check(mali.ns.tables.Invite("Bo Stonefist"), "the host couldn't invite a friend")
+    Run(2)
+    bo.ns.tables.AcceptInvite()
+    Run(3)
+    Check(Seats(mali, id):find("Bo Stonefist"), "Bo didn't sit: " .. Seats(mali, id))
+    Check(not cy.ns.tables.Invite("Mali Gnosis"), "someone not at the table invited")
+    Check(bo.ns.tables.Invite("Cy Lightfoot"), "a seated guest couldn't invite")
+    Run(3)
+    Check(cy.ns.tables.Incoming() and cy.ns.tables.Incoming().host == "Mali Gnosis", "Cy's invite doesn't name the host")
+    Check(cy.ns.tables.Get(id), "Cy never got the table")
+    cy.ns.tables.AcceptInvite()
+    Run(3)
+    Check(Seats(mali, id):find("Cy Lightfoot"), "Cy didn't sit: " .. Seats(mali, id))
+    Check(Seats(cy, id) == Seats(mali, id), "Cy sees different seats")
+    cy.ns.chat.Send("table", "thanks for having me")
+    mali.ns.chat.Send("table", "welcome")
+    Run(2)
+    Check(Lines(mali, "table"):find("thanks for having me") and Lines(bo, "table"):find("thanks for having me"),
+        "Cy's table chat didn't reach everyone")
+    Check(Lines(cy, "table"):find("welcome"), "the host's table chat didn't reach Cy")
+    mali.ns.chat.Send("lobby", "guild only")
+    bo.ns.comm.Send("CHAT", "WHISPER", "Mali Gnosis", { "x9", "sneaky" })
+    Run(2)
+    Check(not Lines(bo, "lobby"):find("guild only"), "a friend got the guild lobby chat")
+    Check(not Lines(mali, "lobby"):find("sneaky"), "a friend's line got into the guild lobby")
+end)
+
+Test("a table that mixes guilds: a watcher in the host's guild sees every move a friend makes", function()
+    local mali = Client("Mali Gnosis", { friends = { "Bo Stonefist" } })
+    local bo = Client("Bo Stonefist", { guildName = "Other Guild", friends = { "Mali Gnosis" } })
+    local ithras = Client("Ithras Grimvalor")
+    mali:Login()
+    bo:Login()
+    ithras:Login()
+    Run(12)
+    mali.ns.tables.Create("chess", true, true)
+    Run(3)
+    local id = mali.ns.tables.Mine().id
+    bo.ns.tables.Sit(id, 0)
+    ithras.ns.tables.Watch(id)
+    Run(3)
+    Check(bo.ns.tables.Get(id).watchers["ithras grimvalor"], "Bo doesn't know who's watching")
+    mali.ns.tables.Start()
+    Run(2)
+    Moves(mali, bo, Line(OPENING, 1, 4))
+    Check(Board(ithras) == Board(mali) and Board(bo) == Board(mali), "the watcher missed a move")
+    local whispered = false
+    for _, message in ipairs(bo.sent) do
+        if message.chatType == "WHISPER" and message.target == "Ithras Grimvalor" and message.text:find(":MOVE:") then
+            whispered = true
+        end
+    end
+    Check(whispered, "Bo's moves didn't go to the watcher by whisper")
+end)
+
+Test("strangers: their invites can be turned off, and their table messages are ignored", function()
+    local mali = Client("Mali Gnosis", { guild = false })
+    local zed = Client("Zed Unknown", { guild = false })
+    mali:Login()
+    zed:Login()
+    Run(10)
+    zed.ns.tables.Create("chess", true, true)
+    Run(2)
+    local zid = zed.ns.tables.Mine().id
+    zed.ns.comm.Send("TABLE", "WHISPER", "Mali Gnosis", { zid, "chess", "ow", "open", 0, "Zed Unknown,", 0, 1, "", "" })
+    Run(1)
+    Check(not mali.ns.tables.Get(zid), "a stranger's table showed up uninvited")
+    mali.ns.SetStrangerInvites(false)
+    zed.ns.tables.Invite("Mali Gnosis")
+    Run(2)
+    Check(not mali.ns.tables.Incoming(), "a stranger's invite got through with them turned off")
+    mali.ns.SetStrangerInvites(true)
+    zed.ns.tables.Invite("Mali Gnosis")
+    Run(2)
+    Check(mali.ns.tables.Incoming() and mali.ns.tables.Get(zid), "a stranger's invite didn't arrive")
+    mali.ns.tables.AcceptInvite()
+    Run(3)
+    Check(Seats(zed, zid) == "Zed Unknown,Mali Gnosis", "couldn't sit after a stranger's invite: " .. Seats(zed, zid))
+    Check(Seats(mali, zid) == Seats(zed, zid), "the two see different seats: " .. Seats(mali, zid))
+    Check(zed.ns.tables.Start(), "the game didn't start")
+    Run(2)
+    Moves(zed, mali, Line(OPENING, 1, 4))
+    Check(Board(zed) == Board(mali) and Board(zed) ~= nil, "the boards disagree")
+end)
+
+Test("a friend who logs off leaves your table", function()
+    local mali = Client("Mali Gnosis", { guild = false, friends = { "Bo Stonefist" } })
+    local bo = Client("Bo Stonefist", { guild = false, friends = { "Mali Gnosis" } })
+    mali:Login()
+    bo:Login()
+    Run(12)
+    mali.ns.tables.Create("chess", true, true)
+    Run(3)
+    local id = mali.ns.tables.Mine().id
+    bo.ns.tables.Sit(id, 0)
+    Run(3)
+    Check(Seats(mali, id) == "Mali Gnosis,Bo Stonefist", "Bo didn't sit")
+    bo.online = false
+    Fire(mali, "FRIENDLIST_UPDATE")
+    Run(1)
+    Check(Seats(mali, id) == "Mali Gnosis,Bo Stonefist", "Bo lost the seat with no grace")
+    Run(35)
+    Check(Seats(mali, id) == "Mali Gnosis,-", "Bo's seat stayed taken: " .. Seats(mali, id))
+end)
+
 Test("an error handling one message is logged and reported once, and the next still gets through", function()
     local a, b = Pair()
     local caught = {}
     a.env.geterrorhandler = function() return function(err) caught[#caught + 1] = err end end
     a.ns.comm.On("BOOM", function() error("kaboom") end)
-    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "2:BOOM", "WHISPER", "Ithras Grimvalor")
-    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "2:BOOM", "WHISPER", "Ithras Grimvalor")
+    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "3:BOOM", "WHISPER", "Ithras Grimvalor")
+    Fire(a, "CHAT_MSG_ADDON", "MaliGG", "3:BOOM", "WHISPER", "Ithras Grimvalor")
     b.ns.chat.Send("lobby", "still here")
     Run(2)
     Check(#caught == 2 and #a.ns.comm.errors == 2 and a.ns.comm.errors[1]:find("kaboom"), "error not recorded")
@@ -3667,10 +4337,10 @@ Test("a queued move doesn't start its retry clock until it goes out", function()
     local a, b = Game()
     world.drop = function(text, to) return to == b and text:find(":MOVE:") end
     for i = 1, 14 do a.ns.comm.Send("BURST", "GUILD", nil, { i, 14 }) end
-    a.ns.match.Play("4")
+    a.ns.match.Play("e2e4")
     Run(7)
     local pending = a.ns.match.Current().pending
-    Check(pending and pending.tries == 0, "resent a move that was still waiting to go out")
+    Check(pending and pending[1] and pending[1].tries == 0, "resent a move that was still waiting to go out")
     world.drop = nil
 end)
 
@@ -3689,408 +4359,6 @@ Test("starting with empty seats whispers only the players", function()
     Check(starts == 1 and #host.badWhispers == 0, "START went to empty seats")
 end)
 
--- Kablammo!: hidden fleets, answered shots, and the reveal
-
-local function KBoard(client)
-    return client.env.MaliGuildGamesGamekablammo.board
-end
-
--- Plays one client's side through its board: shots by clicking, answers happen on their own.
-local function KTurn(client)
-    local board = KBoard(client)
-    local match = client.ns.match.Current()
-    if not match or match.result or not board:Aiming() then
-        return false
-    end
-    local K = client.ns.games.kablammo
-    local move = K.Bot(match.state, client.ns.match.MySeat(), "hard")
-    if move:sub(1, 1) == "b" then
-        board.mega:Click()
-        board.away.cells[tonumber(move:sub(2))]:Click()
-    else
-        local cells = {}
-        for cell in move:sub(2):gmatch("%d+") do cells[#cells + 1] = tonumber(cell) end
-        for _, cell in ipairs(cells) do board.away.cells[cell]:Click() end
-        if #cells > 1 then board.fire:Click() end
-    end
-    return true
-end
-
-Test("kablammo: a practice game against Jester, played through the board", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    math.randomseed(12)
-    a.ns.tables.CreatePractice("kablammo", "normal", "siege", { salvo = true, mega = true })
-    Run(1)
-    local board = KBoard(a)
-    local K = a.ns.games.kablammo
-    Check(board.shuffle.shown and board.ready.shown and board.home.pieces[1].shown, "no placement tools")
-    Check(board.home.ground.texture:find("ground%-siege$") and board.home.pieces[1].texture:find("demolisher$"),
-        "not the siege theme")
-    Check(a:Text("Place your fleet, then click Ready."), "status doesn't explain setup")
-    board.ready:Click()
-    Run(4)
-    local state = a.ns.match.Current().state
-    Check(state.phase == "play" and not board.shuffle.shown, "the game didn't start after both were ready")
-    Check(board.pips[5].shown and board.mega.shown, "no salvo pips or mega bomb")
-    for _ = 1, 400 do
-        if a.ns.match.Current().result then break end
-        KTurn(a)
-        Run(1)
-    end
-    local match = a.ns.match.Current()
-    Check(match.result and match.result.reason == "sunk" and not match.result.flagged, "the game didn't end cleanly")
-    Check(match.state.reveals[1] and match.state.reveals[2], "fleets weren't revealed")
-    Check(board.away.pieces[1].shown, "Jester's fleet isn't shown after the reveal")
-    Check(a:Count("MOVE") == 0, "practice moves went out")
-end)
-
-Test("kablammo: two players over the network, with a watcher who never sees the fleets", function()
-    local a, b = Pair()
-    local w = Client("Cara Wynd")
-    w:Login()
-    Run(10)
-    a.ns.tables.Create("kablammo", true, true, "harbor", { salvo = false, mega = false })
-    Run(3)
-    local id = a.ns.tables.Mine().id
-    b.ns.tables.Sit(id, 0)
-    Run(3)
-    w.ns.tables.Watch(id)
-    Run(3)
-    a.ns.tables.Start()
-    Run(3)
-    KBoard(a).ready:Click()
-    Run(2)
-    Check(b:Text("Place your fleet, then click Ready."), "guest isn't told to place")
-    Check(KBoard(a).status.text:find("Waiting for Ithras"), "host isn't told who it's waiting for")
-    KBoard(b).ready:Click()
-    Run(3)
-    math.randomseed(14)
-    for _ = 1, 400 do
-        if a.ns.match.Current().result then break end
-        if not KTurn(a) then KTurn(b) end
-        Run(1.5)
-    end
-    Run(3)
-    local K = a.ns.games.kablammo
-    local saves = {}
-    for i, client in ipairs({ a, b, w }) do
-        saves[i] = K.Save(client.ns.match.Current().state)
-    end
-    Check(a.ns.match.Current().result and not a.ns.match.Current().result.flagged, "no clean finish")
-    Check(saves[1] == saves[2] and saves[2] == saves[3], "clients disagree")
-    Check(not w.ns.games.kablammo.Secret(w.ns.match.Current().state, 1), "the watcher holds a secret layout")
-    for _, client in ipairs({ a, b, w }) do
-        Check(client.throttled == 0, client.name .. " hit the message limit")
-    end
-end)
-
-Test("kablammo: a sunk piece shows as a wreck where it lay, on every board, and the trackers follow", function()
-    local a, b = Pair()
-    local w = Client("Cara Wynd")
-    w:Login()
-    Run(10)
-    a.ns.tables.Create("kablammo", true, true, "siege")
-    Run(3)
-    local id = a.ns.tables.Mine().id
-    b.ns.tables.Sit(id, 0)
-    Run(3)
-    w.ns.tables.Watch(id)
-    Run(3)
-    a.ns.tables.Start()
-    Run(3)
-    KBoard(a).ready:Click()
-    Run(2)
-    KBoard(b).ready:Click()
-    Run(3)
-    local K = a.ns.games.kablammo
-    local function Sunk(client)
-        local state = client.ns.match.Current().state
-        for _, shot in ipairs(state.shots[1]) do
-            local index = K.SunkPiece(shot.result)
-            if index then return index end
-        end
-    end
-    math.randomseed(21)
-    for _ = 1, 300 do
-        if Sunk(a) then break end
-        if KBoard(a):Aiming() then KTurn(a) else KTurn(b) end
-        Run(1.5)
-    end
-    Run(2)
-    local index = Sunk(a)
-    Check(index, "Mali never sank anything")
-    local real = K.ParseLayout(b.ns.games.kablammo.Secret(b.ns.match.Current().state, 2).layout)[index]
-    local function Shows(grid, piece)
-        local texture = grid.pieces[piece]
-        if not texture.shown then return nil end
-        return texture.texture, texture.points[1][2], texture.points[1][3]
-    end
-    local row, column = K.RowColumn(real.cell)
-    for _, view in ipairs({ { KBoard(a).away, "Mali's target grid" }, { KBoard(b).home, "Ithras's own grid" },
-        { KBoard(w).away, "the watcher's grid" } }) do
-        local art, x, y = Shows(view[1], index)
-        Check(art and art:find("%-wreck") and x == column * 26 and y == -row * 26,
-            "no wreck in the right place on " .. view[2] .. ": " .. tostring(art) .. " " .. tostring(x) .. "," .. tostring(y))
-        Check(view[1].tracker[index].art.texture:find("%-wreck$") and view[1].tracker[index].sunk,
-            "tracker not marked on " .. view[2])
-        local other = index == 1 and 2 or 1
-        Check(not view[1].tracker[other].art.texture:find("wreck") and not view[1].tracker[other].sunk,
-            "a piece still afloat shows as sunk on " .. view[2])
-        for _, c in ipairs(real.cells) do
-            Check(view[1].cells[c].mark.texture:find("flames$"), "the wreck isn't burning on " .. view[2])
-        end
-    end
-    local burning = KBoard(a).away.cells[real.cells[1]]
-    local before = burning.frame
-    Run(0.15)
-    Check(burning.frame ~= before, "the flames aren't moving")
-    Check(burning.mark.coords and burning.mark.coords[2] - burning.mark.coords[1] == 0.25, "flames show the whole sheet")
-    if #real.cells > 1 then
-        local frames = {}
-        for _, c in ipairs(real.cells) do frames[KBoard(a).away.cells[c].frame] = true end
-        local count = 0
-        for _ in pairs(frames) do count = count + 1 end
-        Check(count > 1, "every square burns in step")
-    end
-    KBoard(a):PaintMarks(KBoard(a).away, { { cell = real.cells[1], result = "m" } }, "siege")
-    local c = burning.mark.coords
-    Check(burning.mark.texture:find("crater$") and c and c[1] == 0 and c[2] == 1 and c[4] == 1
-        and burning.mark.w == 26, "a square that burned before keeps the flame's size or frame on its next mark")
-    local afloat = 0
-    for i = 1, 5 do
-        if i ~= index and KBoard(a).away.pieces[i].shown then afloat = afloat + 1 end
-    end
-    Check(afloat == 0, "Mali can see pieces that haven't sunk")
-    Check(KBoard(a).away.tracker[1].name == "Demolisher" and KBoard(a).away.tracker[2].name == "Siege Wagon",
-        "tracker uses the table's theme")
-end)
-
-Test("kablammo: turning keeps the clicked square, slides to fit, and turns a piece in hand", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    a.ns.tables.CreatePractice("kablammo", "easy", "harbor")
-    Run(1)
-    local board = KBoard(a)
-    local K = a.ns.games.kablammo
-    local function Use(layout)
-        board.draft, board.held, board.heldWay = K.ParseLayout(layout), nil, nil
-        board:Paint()
-    end
-    -- The Juggernaut lies across the bottom row, with the Frigate's column under its left end.
-    Use("90h" .. "51v" .. "07v" .. "37v" .. "28h")
-    board.home.cells[92]:Click("RightButton")
-    local j = board.draft[1]
-    Check(j.way == "v" and j.cell == 52, "the bottom-row piece should stand up through square 92, at " .. j.cell .. j.way)
-    Use("00h" .. "51v" .. "07v" .. "37v" .. "28h")
-    board.home.cells[2]:Click("RightButton")
-    j = board.draft[1]
-    Check(j.way == "v" and j.cell == 2, "the top-row piece should hang down from square 2, at " .. j.cell .. j.way)
-    Use("00h" .. "11h" .. "21h" .. "31h" .. "41h")
-    board.home.cells[3]:Click("RightButton")
-    Check(board.draft[1].way == "h" and board.status.text == "There's no room to turn it there.", "turned into its neighbours")
-
-    Use("00h" .. "51v" .. "07v" .. "37v" .. "28h")
-    board.home.cells[0]:Click()
-    Check(board.held == 1, "didn't pick it up")
-    board.home.cells[0]:Click("RightButton")
-    Check(board.held == 1 and board.draft[1].way == "h", "turning in hand changed the piece before it was put down")
-    board.home.cells[44]:GetScript("OnEnter")(board.home.cells[44])
-    local ghost = board:Ghost()
-    Check(ghost and ghost[2] == 54, "the outline didn't turn with it")
-    board.ready:Click()
-    Run(1)
-    Check(K.LayoutText(board.draft):sub(1, 3) == "00h", "Ready with a turned piece in hand changed the layout")
-end)
-
-Test("kablammo: a right-click turn fits whenever there's room around the square", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    a.ns.tables.CreatePractice("kablammo", "easy", "harbor")
-    Run(1)
-    local board = KBoard(a)
-    local K = a.ns.games.kablammo
-    math.randomseed(7)
-    local turned, refused = 0, 0
-    for _ = 1, 100 do
-        local _, pieces = K.RandomLayout()
-        board.draft, board.held = pieces, nil
-        for index = 1, 5 do
-            local piece = board.draft[index]
-            local cell = piece.cells[math.random(#piece.cells)]
-            local way, length = piece.way == "h" and "v" or "h", K.FLEET[index]
-            local room = false
-            local row, column = K.RowColumn(cell)
-            for shift = 0, length - 1 do
-                local r, c = row - (way == "v" and shift or 0), column - (way == "h" and shift or 0)
-                local cells = r >= 0 and c >= 0 and K.PieceCells(r * 10 + c, way, length)
-                local free = cells and true
-                for _, x in ipairs(cells or {}) do
-                    local at = board:PieceAt(x)
-                    if at and at ~= index then free = false end
-                end
-                if free then room = true end
-            end
-            board.home.cells[cell]:Click("RightButton")
-            local now = board.draft[index]
-            if room then
-                turned = turned + 1
-                local covers = false
-                for _, x in ipairs(now.cells) do
-                    if x == cell then covers = true end
-                end
-                Check(now.way == way and covers, "had room but didn't turn over the clicked square")
-            else
-                refused = refused + 1
-                Check(now.way ~= way, "turned with no room")
-            end
-        end
-    end
-    Check(turned > 0 and refused > 0, "the layouts should test both cases")
-end)
-
-Test("kablammo: placing pieces, and nothing moves once you're ready", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    a.ns.tables.CreatePractice("kablammo", "easy", "harbor")
-    Run(1)
-    local board = KBoard(a)
-    local K = a.ns.games.kablammo
-    local _, pieces = K.RandomLayout()
-    board.draft = pieces
-    board:Paint()
-    local gyro = board.draft[5]
-    local from = gyro.cells[1]
-    board.home.cells[from]:Click()
-    Check(board.held == 5, "didn't pick up the piece")
-    local target
-    for cell = 0, 99 do
-        local cells = K.PieceCells(cell, gyro.way, 2)
-        local free = cells ~= nil
-        for _, c in ipairs(cells or {}) do
-            local at = board:PieceAt(c)
-            if at and at ~= 5 then free = false end
-        end
-        if free and cell ~= from then target = cell break end
-    end
-    board.home.cells[target]:Click()
-    Check(board.held == nil and board.draft[5].cell == target, "didn't move it")
-    local blocked = board.draft[1].cells[1]
-    board.home.cells[target]:Click()
-    board.home.cells[blocked]:Click()
-    Check(board.held == 5 and board.draft[5].cell == target, "dropped on top of another piece")
-    Check(board.status.text == "It doesn't fit there.", "no word on why it didn't drop")
-    board.held = nil
-    local way = board.draft[5].way
-    board.home.cells[target]:Click("RightButton")
-    Check(board.draft[5].way ~= way, "right-click didn't turn it")
-    local layout = K.LayoutText(board.draft)
-    board.ready:Click()
-    Run(1)
-    local state = a.ns.match.Current().state
-    Check(K.Secret(state, 1).layout == layout, "the layout kept isn't the one placed")
-    local before = K.LayoutText(K.ParseLayout(K.Secret(state, 1).layout))
-    board.home.cells[target]:Click()
-    board.home.cells[0]:Click()
-    board.shuffle:Click()
-    Check(K.Secret(state, 1).layout == before and not board.shuffle.shown, "pieces moved after Ready")
-end)
-
-Test("kablammo: a reload mid-game keeps your hidden fleet and its answers", function()
-    local a = Client("Mali Gnosis")
-    a:Login()
-    Run(3)
-    math.randomseed(21)
-    a.ns.tables.CreatePractice("kablammo", "normal", "harbor")
-    Run(1)
-    KBoard(a).ready:Click()
-    Run(4)
-    for _ = 1, 6 do
-        KTurn(a)
-        Run(2.5)
-    end
-    local K = a.ns.games.kablammo
-    local before = K.Save(a.ns.match.Current().state)
-    local a2 = Client("Mali Gnosis")
-    a2.env.MaliGuildGamesCharDB = a.env.MaliGuildGamesCharDB
-    a2:Login()
-    Run(3)
-    Check(K.Save(a2.ns.match.Current().state) == before, "the game didn't come back")
-    for _ = 1, 400 do
-        if a2.ns.match.Current().result then break end
-        KTurn(a2)
-        Run(1)
-    end
-    local result = a2.ns.match.Current().result
-    Check(result and not result.flagged, "the game after the reload didn't finish cleanly")
-end)
-
-Test("kablammo: readying out of turn waits its turn, and a long game syncs in parts", function()
-    local a, b = Pair()
-    a.ns.tables.Create("kablammo", true, true, "harbor")
-    Run(3)
-    b.ns.tables.Sit(a.ns.tables.Mine().id, 0)
-    Run(3)
-    a.ns.tables.Start()
-    Run(3)
-    local K = b.ns.games.kablammo
-    KBoard(b).ready:Click()
-    Run(2)
-    Check(not KBoard(b).shuffle.shown and KBoard(b).status.text:find("^Ready%. Waiting for Mali"), "guest not locked in")
-    Check(b:Count("MOVE") == 0, "guest's Ready went out before the host's")
-    KBoard(a).ready:Click()
-    Run(4)
-    Check(a.ns.match.Current().state.phase == "play" and b.ns.match.Current().state.phase == "play", "never started")
-    math.randomseed(8)
-    for _ = 1, 30 do
-        if not KTurn(a) then KTurn(b) end
-        Run(1.5)
-    end
-    local before = K.Save(a.ns.match.Current().state)
-    Check(#before > 200, "the game should be too long for one message by now")
-    local b2 = Client("Ithras Grimvalor")
-    b2.env.MaliGuildGamesCharDB = b.env.MaliGuildGamesCharDB
-    b2:Login()
-    Run(8)
-    local back = b2.ns.match.Current()
-    Check(back and K.Save(back.state) == K.Save(a.ns.match.Current().state), "the guest didn't get the game back")
-    Check(b2:Count("STATEP") == 0 and a:Count("STATEP") >= 2, "the state didn't go in parts")
-end)
-
-Test("kablammo: a fleet moved after Ready is flagged to the whole table", function()
-    local a, b = Pair()
-    a.ns.tables.Create("kablammo", true, true, "siege")
-    Run(3)
-    b.ns.tables.Sit(a.ns.tables.Mine().id, 0)
-    Run(3)
-    a.ns.tables.Start()
-    Run(3)
-    KBoard(a).ready:Click()
-    KBoard(b).ready:Click()
-    Run(3)
-    local K = b.ns.games.kablammo
-    local state = b.ns.match.Current().state
-    local secret = K.Secret(state, 2)
-    local layout = K.RandomLayout()
-    while layout == secret.layout do layout = K.RandomLayout() end
-    secret.layout = layout
-    math.randomseed(3)
-    for _ = 1, 400 do
-        if a.ns.match.Current().result then break end
-        if not KTurn(a) then KTurn(b) end
-        Run(1.5)
-    end
-    Run(3)
-    local result = a.ns.match.Current().result
-    Check(result and (result.flagged == 2 or result.reason == "mismatch"), "the moved fleet wasn't caught: "
-        .. tostring(result and result.reason) .. " " .. a.ns.games.kablammo.Save(a.ns.match.Current().state))
-    Check(a:Text("didn't match"), "the host isn't told")
-end)
-
 local function Icon(client)
     local button = MinimapButton(client)
     return button and button.icon.texture or ""
@@ -4099,7 +4367,7 @@ end
 local function Notices(client)
     local lines = {}
     for _, line in ipairs(client.out) do
-        if line:find("MGG") then lines[#lines + 1] = line end
+        if line:find("Tavern >", 1, true) or line:find("Tavern Lobby >", 1, true) then lines[#lines + 1] = line end
     end
     return lines
 end
@@ -4109,7 +4377,7 @@ Test("lobby notices: chat in the main window, a gold minimap button, and a sound
     a.ns.chat.Send("lobby", "anyone up for darts?")
     Run(2)
     local line = Notices(b)[1]
-    Check(line and line:find("MGG Lobby >|r ", 1, true) and line:find("Mali Gnosis|r: anyone up for darts%?"),
+    Check(line and line:find("Tavern Lobby >|r ", 1, true) and line:find("Mali Gnosis|r: anyone up for darts%?"),
         "no chat line: " .. tostring(line))
     Check(#Notices(a) == 0, "your own lines shouldn't come back as notices")
     Check(Icon(b):find("minimap%-alert$"), "minimap didn't turn gold: " .. Icon(b))
@@ -4167,7 +4435,7 @@ end)
 
 Test("table notices: a new open table is announced once, and not the ones already there at login", function()
     local a, b = Pair()
-    a.ns.tables.Create("four", true, true)
+    a.ns.tables.Create("chess", true, true)
     Run(10)
     Check(#Notices(b) == 0, "a table that was there at login got announced")
     a.ns.tables.Leave()
@@ -4175,7 +4443,7 @@ Test("table notices: a new open table is announced once, and not the ones alread
     a.ns.tables.Create("darts", true, true, "cricket")
     Run(5)
     local lines = Notices(b)
-    Check(#lines == 1 and lines[1]:find("MGG >|r Mali opened a Darts table (Cricket).", 1, true),
+    Check(#lines == 1 and lines[1]:find("Tavern >|r Mali opened a Darts table (Cricket).", 1, true),
         "announcement: " .. tostring(lines[1]))
     Check(#Notices(a) == 0, "the host was told about their own table")
     Run(200)
@@ -4190,7 +4458,7 @@ Test("table notices: a new open table is announced once, and not the ones alread
 
     a.ns.tables.Leave()
     Run(3)
-    a.ns.tables.Create("four", false, true)
+    a.ns.tables.Create("chess", false, true)
     Run(5)
     Check(#Notices(b) == 1, "an invite-only table got announced")
     a.ns.tables.Leave()
@@ -4203,49 +4471,51 @@ Test("table notices: a new open table is announced once, and not the ones alread
     Run(3)
     b.ns.notices.Set("tables", true)
     b.ns.ToggleLobby()
-    a.ns.tables.Create("checkers", true, true)
+    a.ns.tables.Create("darts", true, true)
     Run(5)
     Check(#Notices(b) == 1, "announced while the lobby was open")
 end)
 
-local function LobbyRows(client)
-    local rule = client.ns.lobbyWindow.chatRule
-    local y = rule.points[#rule.points][3]
-    return (-86 - 8 - y) / 66
+local function ChatTall(client)
+    local window = client.ns.lobbyWindow
+    return window:GetHeight() + window.chatPanel.points[1][3] - 14
 end
 
-Test("lobby divider: drags a table row at a time, keeps its limits, and survives a reload", function()
+Test("lobby chat: keeps the height you give it through window resizes, drags freely within its limits, and survives a reload", function()
     local a = Pair()
     a.ns.ToggleLobby()
     local window = a.ns.lobbyWindow
     local grip = window.chatGrip
-    Check(LobbyRows(a) == 4, "default should be 4 tables, got " .. LobbyRows(a))
+    Check(ChatTall(a) == 150, "the chat should start 150 tall, got " .. ChatTall(a))
     grip.mouseOver = true
     RunScript(grip, "OnEnter")
     local accent = a.ns.style.Color("accent")
     Check(window.chatRule.color[1] == accent[1] and window.chatRule.color[3] == accent[3], "the line didn't light up")
-    local function DragTo(fromTop)
-        a.cursorY = 800 - fromTop
+    local function DragTo(tall)
+        a.cursorY = window:GetBottom() + 14 + tall
         grip.scripts.OnUpdate(grip, 0.02)
     end
     RunScript(grip, "OnMouseDown")
-    DragTo(226)
-    Check(LobbyRows(a) == 2, "dragging up should leave 2 tables, got " .. LobbyRows(a))
-    DragTo(250)
-    Check(LobbyRows(a) == 2, "should snap to whole rows")
-    DragTo(0)
-    Check(LobbyRows(a) == 2, "went below 2 tables")
-    DragTo(292)
-    Check(LobbyRows(a) == 3, "didn't follow back down")
+    DragTo(203)
+    Check(ChatTall(a) == 203, "the chat didn't follow the cursor freely, got " .. ChatTall(a))
+    DragTo(40)
+    Check(ChatTall(a) == 120, "chat squeezed below its minimum: " .. ChatTall(a))
     DragTo(2000)
-    Check(LobbyRows(a) == 4 and a.ns.charDB.lobbyChat >= 150, "chat squeezed below its minimum")
-    DragTo(226)
+    local most = 660 - 102 - 14 - 8 - 32 - 190
+    Check(ChatTall(a) == most and window.room.rows == 1, "the chat should stop where one row of tables still fits, got "
+        .. ChatTall(a))
+    DragTo(203)
     RunScript(grip, "OnMouseUp")
     Check(grip.scripts.OnUpdate == nil, "still dragging after letting go")
-    Check(a.ns.charDB.lobbyChat == 308, "chat height not saved: " .. tostring(a.ns.charDB.lobbyChat))
-    window:SetSize(700, 740)
-    a.ns.charDB.sizes = { lobby = { 700, 740 } }
-    Check(LobbyRows(a) == 5, "a taller window should give tables the room, got " .. LobbyRows(a))
+    Check(a.ns.charDB.lobbyChat == 203, "chat height not saved: " .. tostring(a.ns.charDB.lobbyChat))
+    window:SetSize(900, 1060)
+    a.ns.charDB.sizes = { lobby = { 900, 1060 } }
+    Run(0.5)
+    Check(ChatTall(a) == 203 and window.room.rows == 3, "a taller window should give the tables the room and leave the chat be, "
+        .. "got chat " .. ChatTall(a) .. ", rows " .. window.room.rows)
+    window:SetSize(900, 760)
+    Run(0.5)
+    Check(ChatTall(a) == 203, "a shorter window moved the chat: " .. ChatTall(a))
 
     local a2 = Client("Mali Gnosis")
     a2.env.MaliGuildGamesCharDB = a.env.MaliGuildGamesCharDB
@@ -4253,9 +4523,433 @@ Test("lobby divider: drags a table row at a time, keeps its limits, and survives
     a2:Login()
     Run(5)
     a2.ns.ToggleLobby()
-    Check(LobbyRows(a2) == 5, "divider lost on reload, got " .. LobbyRows(a2))
+    Check(ChatTall(a2) == 203, "the chat height was lost on reload, got " .. ChatTall(a2))
     RunScript(a2.ns.lobbyWindow.chatGrip, "OnDoubleClick")
-    Check(a2.ns.charDB.lobbyChat == nil, "double-click didn't reset")
+    Check(a2.ns.charDB.lobbyChat == nil and ChatTall(a2) == 150, "double-click didn't reset")
+    a2:Button("List"):Click()
+    Check(ChatTall(a2) == 150, "the list view moved the chat")
+end)
+
+local function Cell(client, id)
+    return Find(client, function(f) return f.minis and f.table and f.table.id == id and client:Visible(f) end)
+end
+
+Test("lobby room: each table drawn as its game, seats sit you down, your own table glows", function()
+    local a, b = Pair()
+    local c = Client("Cara Wynd")
+    local d = Client("Dain Ironvow")
+    local e = Client("Esk Holloway")
+    for _, client in ipairs({ c, d, e }) do client:Login() end
+    Run(8)
+    a.ns.tables.Create("chess", true, true)
+    c.ns.tables.Create("billiards", true, true, "nine")
+    d.ns.tables.Create("darts", true, true)
+    e.ns.tables.Create("spades", true, true)
+    Run(3)
+    a:Slash("")
+    b:Slash("")
+    b.ns.lobbyWindow:SetSize(900, 900)
+    Run(1)
+    local chess = Cell(b, a.ns.tables.Mine().id)
+    local pool = Cell(b, c.ns.tables.Mine().id)
+    local darts = Cell(b, d.ns.tables.Mine().id)
+    local spades = Cell(b, e.ns.tables.Mine().id)
+    Check(chess and pool and darts and spades, "a table isn't in the room")
+    Check(chess.mini == chess.minis.chess and #chess.mini.squares == 64, "chess isn't drawn as a board")
+    local balls = 0
+    for _, ball in pairs(pool.mini.balls) do if ball.shown then balls = balls + 1 end end
+    Check(balls == 10, "a 9-ball rack and the cue ball should show 10 balls, got " .. balls)
+    Check(spades.mini.icon.texture:find("game%-spades$") and spades.mini.name.text == "SPADES", "no game on the felt")
+    Check(darts.seats[2].prints.shown and not darts.seats[2].avatar.shown, "an open darts spot has no footprints")
+    Check(not darts.join, "there's still a Join game button under the darts board")
+    Check(chess.caption.name.text == "Mali's table" and chess.caption.detail.text == "Chess, open",
+        "caption: " .. tostring(chess.caption.name.text) .. " / " .. tostring(chess.caption.detail.text))
+    Check(pool.caption.detail.text == "Billiards, 9-Ball, open", "pool caption: " .. tostring(pool.caption.detail.text))
+    Check(chess.caption.name.wordWrap == false and chess.caption.detail.wordWrap == false,
+        "a long table name could wrap onto the line below it")
+    Check(not chess.glow.shown, "someone else's table glows")
+    Check(b:Visible(chess.seats[2].plus) and not chess.seats[1].plus.shown, "open seat not marked")
+    chess.seats[2].scripts.OnClick(chess.seats[2])
+    Run(3)
+    Check(Seats(a, a.ns.tables.Mine().id) == "Mali Gnosis,Ithras Grimvalor", "clicking the open seat didn't sit")
+    b.ns.tables.Leave()
+    Run(2)
+    darts = Cell(b, d.ns.tables.Mine().id)
+    local spot = darts.seats[darts.free]
+    Check(spot.prints.shown and darts.canSit, "the free spot can't be clicked after leaving the other table")
+    spot.scripts.OnClick(spot)
+    Run(3)
+    Check(Seats(d, d.ns.tables.Mine().id) == "Dain Ironvow,Ithras Grimvalor,-,-", "clicking the footprints didn't step up to the board")
+    local mine = Cell(a, a.ns.tables.Mine().id)
+    Check(mine.glow.shown and mine.caption.name.text:find("Your table"), "your own table isn't marked")
+    local list = {}
+    for _, f in ipairs(a.frames) do if f.minis and f.table and a:Visible(f) then list[#list + 1] = f end end
+    Check(list[1] == mine, "your own table isn't first")
+    a.ns.tableWindow:Hide()
+    mine.hit.scripts.OnClick(mine.hit)
+    Check(a:Visible(a.ns.tableWindow), "clicking your table didn't open it")
+    a.ns.tableWindow:Hide()
+    local watcher = Client("Fen Ashdown")
+    watcher:Login()
+    Run(6)
+    watcher:Slash("")
+    Run(1)
+    local cell = Cell(watcher, e.ns.tables.Mine().id)
+    cell.hit.scripts.OnClick(cell.hit)
+    Run(3)
+    local t, role = watcher.ns.tables.Where(watcher.ns.player)
+    Check(t and role == "watch", "clicking a table didn't watch it")
+end)
+
+Test("lobby room: options set the room and pick up each game's own style", function()
+    local a = Pair()
+    a.ns.tables.Create("billiards", true, true)
+    Run(3)
+    a:Slash("")
+    Run(1)
+    local cell = Cell(a, a.ns.tables.Mine().id)
+    Check(cell.mini.felt.deck == "classic", "billiards table not in the Card Room style: " .. tostring(cell.mini.felt.deck))
+    a.ns.SetGameOption("billiards", "deck", "frost")
+    Run(1)
+    Check(cell.mini.felt.deck == "frost", "the lobby didn't follow the billiards table style")
+    Check(a.ns.lobbyWindow.floor.key == "lounge", "lobby room should start as the lounge")
+    local b = Client("Bo Stonefist")
+    b:Login()
+    Run(5)
+    b.ns.db.lobbyRoom = "lounge"
+    b:Slash("")
+    Check(b.ns.lobbyWindow.floor.key == "lounge", "the lobby room setting wasn't used")
+end)
+
+Test("lobby without a guild: no guild chat, friends listed online and off, in class colour, no friend dot", function()
+    local a = Client("Mali Gnosis", { guild = false, friends = { "Bo Stonefist", "Dain Ironvow" } })
+    local b = Client("Bo Stonefist", { guild = false, friends = { "Mali Gnosis" } })
+    local d = Client("Dain Ironvow", { guild = false, friends = { "Mali Gnosis" } })
+    a:Login()
+    b:Login()
+    d:Login()
+    Run(12)
+    d.online = false
+    Fire(a, "FRIENDLIST_UPDATE")
+    Run(2)
+    a:Slash("")
+    Run(1)
+    Check(not a:Visible(a.ns.lobbyWindow.chatPanel), "guild chat shows without a guild")
+    Check(a:Text("^FRIENDS$") and a:Text("^Bo Stonefist$"), "online friend not listed")
+    Check(a:Text("^OFFLINE FRIENDS$") and a:Text("^Dain Ironvow$"), "offline friend not listed")
+    Check(not a:Text("^GUILD$"), "a guild heading without a guild")
+    local bo = Find(a, function(f) return f.player == "Bo Stonefist" and f.avatar and a:Visible(f) end)
+    Check(bo and not bo.dot, "friends shouldn't have a dot")
+    local mage = a.base.RAID_CLASS_COLORS.MAGE
+    Check(a.ns.peers["Bo Stonefist"].class == "MAGE", "Bo's class didn't come with his hello")
+    Check(bo.avatar.letter.vertex[1] == mage.r and bo.avatar.letter.vertex[3] == mage.b,
+        "a friend outside the guild isn't in class colour")
+    Check(not a:Button("Add friend or invite by name"), "the Add friend button is still in the lobby")
+end)
+
+local function Conjured(client)
+    local list = {}
+    for _, t in pairs(client.ns.tables.All()) do
+        if t.conjured then list[#list + 1] = t end
+    end
+    return list
+end
+
+local function SentSince(client, from)
+    local list = {}
+    for i = from + 1, #client.sent do list[#list + 1] = client.sent[i] end
+    return list
+end
+
+Test("conjure: a room of made-up tables and players, on your screen only", function()
+    local a, b = Pair()
+    local before = #a.sent
+    a:Slash("debug conjure")
+    Run(1)
+    Check(#Conjured(a) == 7, "conjured tables: " .. #Conjured(a))
+    for name in pairs(a.ns.peers) do
+        if a.ns.ConjuredAs(name) then Check(a.ns.peers[name].class, name .. " has no class") end
+    end
+    Check(#Conjured(b) == 0, "a conjured table reached a guildmate")
+    a:Slash("")
+    a.ns.lobbyWindow:SetSize(900, 1100)
+    Run(1)
+    for _, t in ipairs(Conjured(a)) do
+        Check(Cell(a, t.id), "conjured table not in the room: " .. t.game)
+    end
+    Check(a:Text("^GUILD$") and a:Text("^FRIENDS$") and a:Text("^OFFLINE FRIENDS$"), "players not grouped")
+    Check(#a.ns.chat.Lines("lobby") > 0, "no conjured lobby chat")
+    Check(#b.ns.chat.Lines("lobby") == 0, "conjured chat reached a guildmate")
+    local holdem
+    for _, t in ipairs(Conjured(a)) do if t.game == "holdem" then holdem = t end end
+    local cell = Cell(a, holdem.id)
+    local seat
+    for _, s in ipairs(cell.seats) do if not s.player then seat = s end end
+    seat.scripts.OnClick(seat)
+    Check(a:Said("conjured table, for looking only"), "an open seat didn't say it's for looking")
+    Check(not a.ns.tables.Where(a.ns.player), "sat at a conjured table")
+    Check(not a.ns.tables.Watch(holdem.id), "watched a conjured table")
+    Check(not a.ns.tables.Invite(holdem.host), "invited a conjured player")
+    Run(200)
+    Check(#Conjured(a) == 7, "conjured tables expired")
+    Check(#Conjured(a) == 7 and a.ns.IsOnline(holdem.host), "a conjured host went offline")
+    for _, message in ipairs(SentSince(a, before)) do
+        Check(not message.text:find("conjured"), "a conjured table was sent: " .. message.text)
+        Check(not (message.target and a.ns.ConjuredAs(message.target)), "whispered a conjured player: " .. message.target)
+    end
+    a:Slash("debug conjure clear")
+    Run(1)
+    Check(#Conjured(a) == 0, "clear left tables")
+    Check(not a:Text("^OFFLINE FRIENDS$"), "clear left players")
+    local left = 0
+    for name in pairs(a.ns.peers) do if a.ns.ConjuredAs(name) then left = left + 1 end end
+    Check(left == 0, "clear left conjured peers")
+    Check(a.ns.peers["Ithras Grimvalor"], "clear removed a real player")
+end)
+
+Test("conjure: one table at a time, in the state asked for", function()
+    local a = Pair()
+    a:Slash("debug conjure billiards 9")
+    a:Slash("debug conjure spades playing")
+    a:Slash("debug conjure hearts private")
+    a:Slash("debug conjure darts full")
+    a:Slash("debug conjure 31")
+    local by = {}
+    for _, t in ipairs(Conjured(a)) do by[t.game] = t end
+    Check(by.billiards and by.billiards.mode == "nine", "billiards 9 isn't 9-ball")
+    Check(by.spades and by.spades.state == "playing" and by.spades.watcherCount > 0, "spades isn't playing")
+    Check(by.hearts and not by.hearts.open, "hearts isn't private")
+    Check(by.darts and a.ns.tables.IsFull(by.darts) and by.darts.state == "full", "darts isn't full")
+    Check(by.thirtyone and not a.ns.tables.IsFull(by.thirtyone), "31 should have a seat open")
+    for _, t in ipairs(Conjured(a)) do
+        for _, seated in ipairs(t.seats) do
+            if seated then
+                local at = a.ns.tables.Where(seated)
+                Check(at == t, seated .. " is at two tables")
+            end
+        end
+    end
+    a:Slash("debug conjure players 5")
+    Check(a:Said("Conjured 5 players"), "players not conjured")
+    a:Slash("debug conjure bridge")
+    Check(a:Said("Conjure what%?"), "no help for an unknown game")
+end)
+
+Test("lobby room: the wheel scrolls a row of tables at a time", function()
+    local a = Pair()
+    a:Slash("debug conjure")
+    a:Slash("")
+    a.ns.lobbyWindow:SetSize(900, 760)
+    Run(1)
+    local function Shown()
+        local count, ids = 0, {}
+        for _, t in ipairs(Conjured(a)) do
+            if Cell(a, t.id) then count = count + 1 ids[t.id] = true end
+        end
+        return count, ids
+    end
+    local count, before = Shown()
+    Check(count == 6, "two rows of three should show 6, got " .. count)
+    a.cursorX = 100
+    a.ns.lobbyWindow.scripts.OnMouseWheel(a.ns.lobbyWindow, -1)
+    local after
+    count, after = Shown()
+    Check(count == 4, "one row down should show rows two and three, got " .. count)
+    local fresh = 0
+    for id in pairs(after) do if not before[id] then fresh = fresh + 1 end end
+    Check(fresh == 1, "scrolling should bring in the seventh table")
+    a.ns.lobbyWindow.scripts.OnMouseWheel(a.ns.lobbyWindow, -1)
+    Check(Shown() == 4, "scrolled past the end")
+    a.ns.lobbyWindow.scripts.OnMouseWheel(a.ns.lobbyWindow, 1)
+    Check(Shown() == 6, "didn't scroll back")
+end)
+
+Test("lobby look: an even light that fits the window, bright open seats, game colours in the list, darts as a board", function()
+    local a, b = Pair()
+    a.ns.tables.Create("holdem", true, true)
+    b.ns.tables.Create("darts", true, true)
+    Run(3)
+    b:Slash("")
+    Run(1)
+    local window = b.ns.lobbyWindow
+    local floor = window.floor
+    Check(floor.flat and not floor.haze.shown and not floor.lamps[1].halo.shown, "the lobby floor has lamps or haze")
+    window:SetSize(1200, 900)
+    Run(1)
+    Check(floor:GetWidth() == 1198 and floor:GetHeight() == 900 - 42, "the floor didn't follow the window: "
+        .. floor:GetWidth() .. "x" .. floor:GetHeight())
+    local cell = Cell(b, a.ns.tables.Mine().id)
+    local seat
+    for _, s in ipairs(cell.seats) do if not s.player then seat = s break end end
+    local avatar = seat.avatar
+    Check(avatar.disc.shown and avatar.halo.shown and avatar.edge.shown and seat.plus.shown, "an open seat isn't the mint token")
+    Check(avatar.disc.vertex[2] > 0.9 and avatar.disc.vertex[1] < 0.4 and seat.plus.vertex[2] < 0.2,
+        "an open seat isn't mint with a dark plus")
+    local before = avatar.halo.vertex[4]
+    seat.scripts.OnEnter(seat)
+    Check(avatar.halo.vertex[4] > before, "an open seat doesn't brighten under the mouse")
+    seat.scripts.OnLeave(seat)
+    Check(avatar.halo.vertex[4] == before, "the glow stayed up")
+    local taken = cell.seats[1].avatar
+    Check(not taken.halo.shown and not taken.edge.shown and not taken.plus.shown, "a taken seat looks open")
+    local darts = Cell(b, b.ns.tables.Mine().id)
+    Check(darts.mini.face.shown and not darts.mini.cabinet and not darts.mini.wall and darts.mini:GetWidth() == 64,
+        "darts should be just the board")
+    local spot = darts.seats[2]
+    Check(spot.prints.shown and not spot.printsHalo and spot.prints.vertex[2] > 0.9 and spot.prints.vertex[1] < 0.4,
+        "a free darts spot isn't mint footprints, without a ring")
+    local glow = spot.prints.vertex[4]
+    spot.scripts.OnEnter(spot)
+    Check(spot.prints.vertex[4] > glow, "a free darts spot doesn't brighten under the mouse")
+    Check(tostring(b.base.GameTooltip.text):find("Open spot"), "the footprints' tooltip: " .. tostring(b.base.GameTooltip.text))
+    spot.scripts.OnLeave(spot)
+    -- Seats keep clear of the table they're round: at least 6 pixels from its edge.
+    local mini = cell.mini
+    local w, h = mini:GetWidth(), mini:GetHeight()
+    for index = 1, 4 do
+        local x, y = mini:SeatAt(index, 4)
+        local gap = math.abs(x) > 0.5 and (math.abs(x) - 11 - w / 2) or (math.abs(y) - 11 - h / 2)
+        Check(gap >= 6, "seat " .. index .. " is " .. gap .. "px from the table's edge")
+    end
+    b.ns.db.lobbyView = "list"
+    window:Layout()
+    local row = Find(b, function(f) return f.picture and f.table and f.table.game == "holdem" and b:Visible(f) end)
+    local other = Find(b, function(f) return f.picture and f.table and f.table.game == "darts" and b:Visible(f) end)
+    local green, orange = row.picture.top.vertex, other.picture.top.vertex
+    Check(green[2] > green[1] and orange[1] > orange[3], "the games' discs aren't in their colours")
+end)
+
+Test("table window: your table drawn large in the lobby's room, seats with names, and an open seat invites", function()
+    local a, b = Pair()
+    a.ns.tables.Create("holdem", true, true)
+    Run(3)
+    local id = a.ns.tables.Mine().id
+    b.ns.tables.Sit(id, 0)
+    Run(3)
+    local w = a.ns.tableWindow
+    Check(a:Visible(w) and w.floor.flat and w.floor.key == "lounge", "the table window isn't in the lobby's room")
+    local mini = w.minis.cards
+    Check(mini and a:Visible(mini) and mini:GetScale() > 1, "the table isn't drawn large")
+    Check(mini.name.text == a.ns.games.holdem.name:upper(), "the felt doesn't name the game")
+    Check(w.seats[1].name.text == "You" and w.seats[1].crown.shown, "your seat isn't marked as the host's")
+    Check(w.seats[2].name.text == "Ithras" and not w.seats[2].crown.shown, "a guest's seat is wrong")
+    Check(w.seats[3].plus.shown and w.seats[3].avatar.halo.shown and w.seats[3].name.text == "", "an open seat isn't mint")
+    Check(not a:Visible(w.seats[7]), "a seat past the table's six shows")
+    w.seats[3].scripts.OnClick(w.seats[3])
+    Check(a:Visible(w.invitePanel), "clicking an open seat didn't open the Invite panel")
+    Check(w.invitePanel.note.text == "Anyone seated can invite.", "note: " .. tostring(w.invitePanel.note.text))
+    a.ns.db.lobbyRoom = "lounge"
+    a.ns.Notify("LOBBYROOM")
+    Check(w.floor.key == "lounge", "the table window didn't follow the lobby room")
+    local c = Client("Cara Wynd")
+    c:Login()
+    Run(6)
+    c.ns.tables.Watch(id)
+    Run(3)
+    local cw = c.ns.tableWindow
+    Check(c:Visible(cw) and not c:Visible(cw.invite), "a watcher was offered Invite")
+    cw.seats[4].scripts.OnClick(cw.seats[4])
+    Run(3)
+    Check(Seats(a, id):find("Cara Wynd"), "a watcher clicking an open seat didn't sit: " .. Seats(a, id))
+end)
+
+Test("host-only invites: a guest's invite becomes a suggestion the host can take up or dismiss", function()
+    local a, b = Pair()
+    local c = Client("Cara Wynd")
+    local d = Client("Dain Ironvow")
+    c:Login()
+    d:Login()
+    Run(8)
+    a:Slash("")
+    a:Button("New table"):Click()
+    local check = Find(a, function(f) return f.kind == "CheckButton" and a:Visible(f) and f.points and f.points[1]
+        and f.points[1][3] == -70 end)
+    Check(check, "no Only I invite box on New table")
+    check:SetChecked(true)
+    check.scripts.OnClick(check)
+    a:Button("Create"):Click()
+    Run(3)
+    Check(a.ns.tables.Mine() and a.ns.tables.Mine().hostInvites, "the New table box didn't make it host-only")
+    a.ns.tables.Leave()
+    Run(2)
+    Check(a.ns.tables.Create("holdem", true, true, nil, nil, true), "no host-only Hold'em table")
+    Run(3)
+    local t = a.ns.tables.Mine()
+    local id = t.id
+    Check(b.ns.tables.Get(id).hostInvites, "a guest doesn't know the table is host-only")
+    b.ns.tables.Sit(id, 0)
+    Run(3)
+    local bw = b.ns.tableWindow
+    Check(bw.invite.label.text == "Suggest invite", "a guest's button should be Suggest invite: " .. tostring(bw.invite.label.text))
+    bw.invite:Click()
+    Check(bw.invitePanel.note.text:find("Only Mali invites here"), "note: " .. tostring(bw.invitePanel.note.text))
+    local before = c:Count("TINV")
+    Check(b.ns.tables.Invite("Cara Wynd"), "the suggestion wasn't sent")
+    Run(2)
+    Check(c:Count("TINV") == before and not c.ns.tables.Incoming(), "a suggestion reached the suggested player")
+    local list = a.ns.tables.Suggestions()
+    Check(#list == 1 and list[1].name == "Cara Wynd" and list[1].from == "Ithras Grimvalor", "the host has no suggestion")
+    local strip = a.ns.tableWindow.strip
+    Check(a:Visible(strip) and strip.text.text:find("Ithras suggests inviting Cara Wynd"), "no suggestion strip")
+    Check(table.concat(a.ns.chat.Lines("table"), "\n"):find("Ithras suggests inviting Cara Wynd"), "no chat line for the host")
+    Check(table.concat(b.ns.chat.Lines("table"), "\n"):find("You suggested inviting Cara Wynd"), "no chat line for the guest")
+    strip.invite:Click()
+    Run(2)
+    Check(c.ns.tables.Incoming() and c.ns.tables.Incoming().id == id, "the host's Invite didn't invite")
+    Check(#a.ns.tables.Suggestions() == 0 and not a:Visible(strip), "the suggestion stayed after inviting")
+    b.ns.tables.Suggest("Dain Ironvow")
+    Run(2)
+    a.ns.tableWindow.strip.dismiss:Click()
+    Run(1)
+    Check(#a.ns.tables.Suggestions() == 0 and not d.ns.tables.Incoming(), "Dismiss didn't drop it, or it invited")
+    -- An older build that sends TALLOW anyway only makes a suggestion.
+    b.ns.net.ToPlayer(a.ns.player, "TALLOW", { id, "Dain Ironvow" })
+    Run(2)
+    Check(#a.ns.tables.Suggestions() == 1, "a guest's TALLOW got past host-only")
+    Check(not d.ns.tables.Sit(id, 0) or not Seats(a, id):find("Dain"), "Dain got in")
+end)
+
+Test("conjure: a made-up invite shows, and accepting or declining sends nothing", function()
+    local a = Pair()
+    local before = #a.sent
+    a:Slash("debug conjure invite chess")
+    Run(1)
+    local invite = a.ns.tables.Incoming()
+    Check(invite and invite.conjured and invite.game == "chess", "no conjured invite")
+    Check(a.ns.ConjuredAs(invite.from) == "friend", "the invite should come from a friend")
+    a.ns.tables.AcceptInvite()
+    Run(1)
+    Check(a:Said("conjured table, for looking only") and not a.ns.tables.Where(a.ns.player), "accepting sat down")
+    Check(a.ns.tables.CreatePractice("chess"), "no practice table")
+    local practice = a.ns.tables.Mine()
+    a:Slash("debug conjure invite")
+    a.ns.tables.AcceptInvite()
+    Run(1)
+    Check(a.ns.tables.Mine() == practice, "accepting a conjured invite closed the practice table")
+    a:Slash("debug conjure invite")
+    a.ns.tables.DeclineInvite()
+    Run(1)
+    Check(not a.ns.tables.Incoming(), "decline didn't clear the invite")
+    a.ns.net.ToPlayer(invite.from, "PING", { "1" })
+    Run(1)
+    for _, message in ipairs(SentSince(a, before)) do
+        Check(not (message.target and a.ns.ConjuredAs(message.target)), "whispered a conjured player: " .. message.text)
+    end
+end)
+
+Test("conjure without a guild: everyone is a friend and there's no lobby chat", function()
+    local a = Client("Mali Gnosis", { guild = false })
+    a:Login()
+    Run(5)
+    a:Slash("debug conjure")
+    for name in pairs(a.ns.peers) do
+        local kind = a.ns.ConjuredAs(name)
+        Check(kind ~= "guild", name .. " conjured as a guildmate without a guild")
+    end
+    Check(#a.ns.chat.Lines("lobby") == 0, "lobby chat without a guild")
+    a:Slash("")
+    Run(1)
+    Check(not a:Text("^GUILD$") and a:Text("^FRIENDS$"), "players not shown as friends")
 end)
 
 Test("a build can report 0.1.2 and still send games in a form 0.1.2 reads", function()
@@ -4265,7 +4959,7 @@ Test("a build can report 0.1.2 and still send games in a form 0.1.2 reads", func
     b:Login()
     Run(10)
     Check(b.ns.peers["Mali Gnosis"] and b.ns.peers["Mali Gnosis"].version == "0.1.2", "the test build didn't say 0.1.2")
-    Check(not b:Said("newer Mali Guild Games"), "the 0.1.2 player was told to update")
+    Check(not b:Said("newer version of Mali's Tavern"), "the 0.1.2 player was told to update")
     a:Slash("debug status")
     Check(a:Said("Version 0%.1%.2 %(build 0%.1%.3%-test2%)"), "the build isn't shown in debug status")
     b:Slash("debug status")
@@ -4410,8 +5104,8 @@ Test("holdem: practice with three Jesters, played through the board", function()
         local perSeat = {}
         for _, entry in ipairs(board.floats) do
             if not entry.big then
-                Check(not perSeat[entry.pos], "two moves floating over one seat at once")
-                perSeat[entry.pos] = true
+                Check(not perSeat[entry.key], "two moves floating over one seat at once")
+                perSeat[entry.key] = true
             end
         end
         if #board.floats > 0 then floated = floated + 1 end
@@ -4519,7 +5213,7 @@ Test("holdem: the buttons, the sizes and the slider stay inside the rules", func
     Check(not board.preAction, "the pre-action stayed checked after it answered")
 end)
 
-Test("the New table list: favorites first, then each group, with stars that stick", function()
+Test("the New table list: each kind of game under its heading with its icon, drawn over the dialog", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
@@ -4543,15 +5237,40 @@ Test("the New table list: favorites first, then each group, with stars that stic
         return table.concat(out, ",")
     end
     dialog.game:Click()
-    Check(Labels() == "Favorites,Chess,Darts,Hold'em,Board games,Checkers,Four in a Row,Kablammo!,Dice and darts,Greedle",
-        "the list isn't grouped with favorites first: " .. Labels())
+    Check(Labels() == "Card games,31,Hearts,Hold'em,Spades,Board games,Chess,Pub games,Billiards,Darts",
+        "the list isn't three headings with their games: " .. Labels())
+    local menu
     for _, row in ipairs(Rows()) do
-        if row.text.text == "Chess" then row.star:Click() break end
+        local game = row.text.text
+        local header = game:find("games$")
+        Check(not a:Visible(row.star), "a star is still showing on " .. game)
+        if not header then
+            Check(a:Visible(row.icon) and row.icon.texture:find("game%-"), game .. " has no icon")
+        end
+        menu = row.parent.parent.parent
     end
-    Check(Labels() == "Favorites,Darts,Hold'em,Board games,Checkers,Chess,Four in a Row,Kablammo!,Dice and darts,Greedle",
-        "unstarring didn't move Chess back: " .. Labels())
-    Check(a.env.MaliGuildGamesDB.favoriteGames.chess == nil and a.env.MaliGuildGamesDB.favoriteGames.holdem,
-        "the favorites weren't saved")
+    Check(#Rows() * 27 + 8 <= 280, "the list needs a scrollbar")
+    a.ns.ui.Front(a.ns.lobbyWindow)
+    a.ns.ui.Front(dialog)
+    Check(menu:GetFrameStrata() == "FULLSCREEN_DIALOG", "bringing the dialog forward pulled the menu under it")
+    dialog.game:Click()
+    menu:SetFrameStrata("DIALOG")
+    menu:SetFrameLevel(5)
+    dialog.game:Click()
+    Check(menu:GetFrameStrata() == "FULLSCREEN_DIALOG" and menu:GetFrameLevel() >= 210, "the menu didn't open on top")
+    for _, row in ipairs(Rows()) do
+        if row.text.text == "Billiards" then row:Click() break end
+    end
+    Check(a:Visible(dialog.game.icon) and dialog.game.icon.texture:find("game%-billiards"), "the button doesn't show the game's icon")
+    Check(dialog.modeLabel.text == "Type", "the 8-ball/9-ball picker isn't called Type")
+    Check(a:Text("Guide lines") and not a:Text("Behind the line"), "Guide lines isn't on the Table tab")
+    dialog.houseTab:Click()
+    Check(a:Text("Behind the line") and not a:Text("Guide lines"), "Guide lines is still a house rule")
+    dialog.tableTab:Click()
+    for _, row in ipairs(Rows()) do
+        if row.text.text == "Hold'em" then row:Click() break end
+    end
+    dialog.game:Click()
     for _, row in ipairs(Rows()) do
         if row.text.text == "Hold'em" then row:Click() break end
     end
@@ -4613,10 +5332,10 @@ Test("holdem: deck and surface options repaint the table", function()
             end
         end
     end
-    Check(Uses("chips%-frost$") and Uses("ice$"), "the frost deck isn't the default")
-    a.ns.SetGameOption("holdem", "deck", "classic")
+    Check(Uses("chips%-classic$") and Uses("felt%-green$") and Uses("room%-damask$"), "the Card Room deck isn't the default")
+    a.ns.SetGameOption("holdem", "deck", "tavern")
     Run(0.3)
-    Check(Uses("chips%-classic$") and Uses("felt%-green$"), "the classic deck didn't paint")
+    Check(Uses("chips%-tavern$") and Uses("goblin$") and not Uses("chips%-classic$"), "the tavern deck didn't paint")
     a.ns.SetGameOption("holdem", "deck", "mali")
     Run(0.5)
     Check(Uses("chips%-mali$") and not Uses("chips%-classic$") and Uses("felt%-violet$"), "Mali deck didn't repaint")
@@ -5042,7 +5761,7 @@ Test("holdem: a nameplate that fades has its words drawn afresh", function()
     local board = HBoard(a)
     local cleared = {}
     for pos = 0, 5 do
-        local chips = board.seats[pos].plate.chips
+        local chips = board.seats[pos].plate.detail
         local set = chips.SetText
         chips.SetText = function(self, text)
             if text == "" then cleared[pos] = (cleared[pos] or 0) + 1 end
@@ -5062,7 +5781,7 @@ Test("holdem: a nameplate that fades has its words drawn afresh", function()
             end
             local plate = board.seats[pos].plate
             Check((cleared[pos] or 0) > 0, "a folded plate wasn't redrawn")
-            Check(plate.chips.text == plate.chips.text:match("^[%d,]+$"), "a folded plate shows " .. tostring(plate.chips.text))
+            Check(plate.detail.text == plate.detail.text:match("^[%d,]+$"), "a folded plate shows " .. tostring(plate.detail.text))
             folds = folds + 1
             cleared[pos] = 0
         end
@@ -5128,7 +5847,7 @@ Test("holdem: every line on the table is drawn again just after it opens", funct
         end
     end
     for pos = 0, 5 do
-        Spy(board.seats[pos].plate.chips, "chips" .. pos)
+        Spy(board.seats[pos].plate.detail, "chips" .. pos)
         Spy(board.seats[pos].plate.name, "name" .. pos)
     end
     Run(1.5)
@@ -5137,10 +5856,10 @@ Test("holdem: every line on the table is drawn again just after it opens", funct
         if plate.shown then
             Check((cleared["chips" .. pos] or 0) >= 2, "the chips at position " .. pos .. " weren't redrawn twice")
             Check((cleared["name" .. pos] or 0) >= 2, "the name at position " .. pos .. " wasn't redrawn twice")
-            Check(plate.chips.text:match("^[%d,]+$"), "position " .. pos .. " shows " .. tostring(plate.chips.text))
+            Check(plate.detail.text:match("^[%d,]+$"), "position " .. pos .. " shows " .. tostring(plate.detail.text))
         end
     end
-    Check(board.seats[0].plate.chips.text == "1,000" or board.seats[0].plate.chips.text:match("^%d"), "my own count")
+    Check(board.seats[0].plate.detail.text == "1,000" or board.seats[0].plate.detail.text:match("^%d"), "my own count")
     cleared = {}
     board:Hide()
     board:Show()
@@ -5239,6 +5958,48 @@ local function RoomUses(client, pattern)
     end
 end
 
+Test("Arcane is one name for one theme, each game starts in its own room, and darts starts on Cricket", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    local cards = a.ns.cards
+    local named = {}
+    for _, entry in ipairs(cards.DeckChoices()) do named[entry[1]] = entry[2] end
+    Check(named.frost == "Arcane", "the deck isn't called Arcane: " .. tostring(named.frost))
+    for _, entry in ipairs(cards.RoomList()) do
+        if entry[1] == "terrace" then Check(entry[2] == "Arcane", "the room isn't called Arcane: " .. entry[2]) end
+        Check(not entry[2]:find("terrace"), "a room still says terrace")
+    end
+    local rooms = { chess = "terrace", darts = "felden", billiards = "cardroom" }
+    for id, room in pairs(rooms) do
+        Check(a.ns.GameOption(id, "room") == room, id .. " doesn't start in its room: " .. tostring(a.ns.GameOption(id, "room")))
+    end
+    local decks = { holdem = "classic", spades = "tavern", hearts = "frost", thirtyone = "classic" }
+    for id, deck in pairs(decks) do
+        Check(a.ns.GameOption(id, "deck") == deck and a.ns.GameOption(id, "room") == "deck"
+            and a.ns.GameOption(id, "felt") == "deck", id .. " doesn't start on its own deck, with room and felt to match")
+    end
+    Check(a.ns.GameOption("chess", "set") == "fantasy" and a.ns.GameOption("chess", "surface") == "room",
+        "chess doesn't start with the Fantasy set on the room's board")
+    Check(a.ns.GameOption("billiards", "balls") == "vintage" and a.ns.GameOption("billiards", "deck") == "room",
+        "billiards doesn't start with Vintage balls on the room's table")
+    Check(a.ns.LobbyRoomKey() == "lounge", "the lobby doesn't start in the Lounge")
+    Check(a.ns.GameMode("darts") == "cricket" and a.ns.GameMode("darts", "501") == "501", "darts doesn't default to Cricket")
+    Check(a.ns.GameMode("holdem") == "cash", "a game without a default mode lost its first one")
+
+    a.ns.SetGameOption("darts", "room", "terrace")
+    a.ns.tables.CreatePractice("darts", "easy")
+    Run(1)
+    Check(a.ns.tables.Mine().mode == "cricket", "a new darts table isn't Cricket")
+    Check(RoomUses(a, "board%-arcane$"), "the Arcane room doesn't hang the Arcane dartboard")
+    a.ns.tables.Leave()
+    Run(1)
+    a.ns.SetGameOption("chess", "room", "terrace")
+    a.ns.tables.CreatePractice("chess", "easy")
+    Run(1)
+    Check(RoomUses(a, "board%-starlight$"), "the Arcane room doesn't lay the starlight board")
+end)
+
 Test("holdem: each deck has its room, the felt is masked, and Plain brings back the old look", function()
     local a = Client("Mali Gnosis")
     a:Login()
@@ -5255,7 +6016,7 @@ Test("holdem: each deck has its room, the felt is masked, and Plain brings back 
         Check(not board.felt.surround[1].shown and not board.maliFill.shown, deck .. ": the old corners still show")
         Check(board.felt.felt.masks and board.felt.felt.masks[1] == board.felt.mask, "the felt isn't masked")
         Check(board.felt.print.shown and board.felt.print.vertex[4] == 0.2, deck .. ": the print isn't there")
-        if deck == "frost" then Check(RoomUses(a, "room%-stars$"), "the night terrace has no stars") end
+        if deck == "frost" then Check(RoomUses(a, "room%-stars$"), "the Arcane room has no stars") end
     end
     a.ns.SetGameOption("holdem", "deck", "mali")
     a.ns.SetGameOption("holdem", "room", "tavern")
@@ -5266,16 +6027,309 @@ Test("holdem: each deck has its room, the felt is masked, and Plain brings back 
     Check(not board.room.shown and board.felt.surround[1].shown and board.maliFill.shown, "Plain didn't bring back the old look")
     a.ns.SetGameOption("holdem", "room", "lounge")
     Run(0.3)
-    local lamp = board.room.lamps[1].halo
+    local glow = board.room.oval
     local seen = {}
     for _ = 1, 20 do
         Run(0.05)
-        seen[string.format("%.3f", lamp.vertex[4])] = true
+        seen[string.format("%.3f", glow.vertex[4])] = true
     end
     local count = 0
     for _ in pairs(seen) do count = count + 1 end
-    Check(count > 3, "the candles don't flicker")
-    Check(RoomUses(a, "room%-wash$") and not board.room.lamps[1].core, "the lamps still have a bright point")
+    Check(count > 3, "the lounge's glow under the table doesn't breathe")
+    Check(not board.room.lamps[1].halo.shown and not board.room.lamps[2].halo.shown, "the wall lamps still light the card room")
+end)
+
+-- How many different strengths a light shows over a second.
+local function Strengths(texture)
+    local seen, count = {}, 0
+    for _ = 1, 20 do
+        Run(0.05)
+        local key = string.format("%.3f", texture.vertex[4])
+        if not seen[key] then seen[key], count = true, count + 1 end
+    end
+    return count
+end
+
+Test("logs: a long entry wraps onto the next line instead of being cut, colours and all", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    local function Plain(text)
+        return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+    end
+    local function Measure(log)
+        log.measure.GetStringWidth = function(self) return #Plain(self.text or "") * 6 end
+    end
+    local long = "|cff66ccffIthrasgrimva|r is on two fouls: one more loses the rack, and that's that"
+    local boards = {}
+    a.ns.tables.CreatePractice("billiards", "normal", "eight", nil, 1)
+    Run(1)
+    boards.billiards = { a.env.MaliGuildGamesGamebilliards.board, 290 }
+    a.ns.tables.Leave()
+    Run(1)
+    a.ns.tables.CreatePractice("spades", "normal", "solo", nil, 1)
+    Run(1)
+    boards.spades = { a.env.MaliGuildGamesGamespades.board, 188 }
+    a.ns.tables.Leave()
+    Run(1)
+    a.ns.tables.CreatePractice("holdem", "normal", "cash", nil, 5)
+    Run(1)
+    boards.holdem = { HBoard(a), 250 }
+    for name, entry in pairs(boards) do
+        local board, width = entry[1], entry[2]
+        Measure(board.log)
+        local history = board.history or board.log.history
+        for i = #history, 1, -1 do history[i] = nil end
+        history[1] = "Jester missed"
+        history[2] = long
+        board:PaintLog()
+        local lines = board.log.lines
+        local texts = {}
+        for i, line in ipairs(lines) do
+            texts[i] = line.text or ""
+            Check(#Plain(texts[i]) * 6 <= width, name .. ": a log line is wider than the log: " .. texts[i])
+        end
+        local first
+        for i, text in ipairs(texts) do
+            if text == "Jester missed" then first = i + 1 end
+        end
+        Check(first and first < #lines, name .. ": the older entry isn't above the long one")
+        local words = {}
+        for i = first or #lines, #lines do words[#words + 1] = (Plain(texts[i]):gsub("^%s+", "")) end
+        local joined = table.concat(words, " ")
+        Check(joined == Plain(long), name .. ": the long entry lost words: " .. joined)
+        Check(texts[first or 1]:find("^|cff66ccffIthrasgrimva|r"), name .. ": the name lost its colour")
+        for i = (first or #lines) + 1, #lines do
+            Check(texts[i]:find("^   %S"), name .. ": a carried-on line isn't indented: " .. texts[i])
+        end
+    end
+    local measure = boards.holdem[1].log.measure
+    local parts = a.ns.tablekit.Wrap(measure, "|cff66ccffJester sank their|r ball: turn over", 70)
+    Check(parts[1]:find("|r$") and parts[2]:find("^   |cff66ccff"), "a colour across the break isn't carried on: "
+        .. table.concat(parts, " / "))
+end)
+
+Test("chess: the last move glows in its board's own colour, stronger where the piece landed", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("chess", "normal")
+    Run(1)
+    local board = a.env.MaliGuildGamesGamechess.board
+    a.ns.SetGameOption("chess", "look", "modern")
+    a.ns.SetGameOption("chess", "room", "felden")
+    a.ns.SetGameOption("chess", "surface", "room")
+    a.ns.match.Play("e2e4")
+    Run(1)
+    local function Lit()
+        local list = {}
+        for _, cell in ipairs(board.cells) do
+            if cell.tint.shown then list[#list + 1] = cell end
+        end
+        return list
+    end
+    local lit = Lit()
+    Check(#lit == 2, "the last move isn't lit on exactly two squares")
+    local to = (lit[1].model.shown or lit[1].piece.shown) and lit[1] or lit[2]
+    local from = to == lit[1] and lit[2] or lit[1]
+    Check(to ~= from and not (from.model.shown or from.piece.shown), "the squares aren't the move's: one empty, one landed on")
+    Check(tostring(to.tint.texture):find("last%-move$"), "the highlight isn't the glow")
+    Check(to.tint.vertex[2] > 0.8 and to.tint.vertex[1] < 0.5, "the fel slate's highlight isn't green")
+    Check(to.tint.vertex[4] == 1 and from.tint.vertex[4] < 0.7, "the landing square isn't the stronger one")
+    a.ns.SetGameOption("chess", "surface", "inlay")
+    Run(0.2)
+    Check(to.tint.vertex[1] == 1 and to.tint.vertex[3] < 0.3, "the wood inlay's highlight isn't orange")
+    a.ns.SetGameOption("chess", "look", "classic")
+    Run(0.2)
+    Check(to.tint.shown and to.tint.vertex[1] == 1 and to.tint.vertex[2] == 1 and to.tint.vertex[4] == 1,
+        "the Classic highlight keeps the Modern tint")
+    a.ns.SetGameOption("chess", "lastMove", false)
+    Run(0.2)
+    Check(#Lit() == 0, "the highlight shows with it turned off")
+end)
+
+Test("themes: the five rooms go by the same names in every game's lists", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    local NAMES = { "Card Room", "Lounge", "Tavern", "Fel Den", "Arcane" }
+    local cards = a.ns.cards
+    local function Names(list, from)
+        local out = {}
+        for i = from or 1, #list do out[#out + 1] = list[i][2] end
+        return out
+    end
+    Check(table.concat(Names(cards.RoomList()), ",") == table.concat(NAMES, ","), "rooms: "
+        .. table.concat(Names(cards.RoomList()), ","))
+    Check(table.concat(Names(cards.DeckChoices()), ",") == table.concat(NAMES, ","), "decks: "
+        .. table.concat(Names(cards.DeckChoices()), ","))
+    local function Option(game, key)
+        for _, option in ipairs(a.ns.games[game].options) do
+            if option.key == key then return option.choices end
+        end
+    end
+    -- Each room's own felt, chess board and dartboard come first, in room order, named for the room.
+    for _, list in ipairs({ { "holdem", "felt" }, { "chess", "surface" }, { "darts", "board" } }) do
+        local choices = Option(list[1], list[2])
+        Check(choices, list[1] .. " has no " .. list[2] .. " option")
+        for i, name in ipairs(NAMES) do
+            local entry = choices and choices[i + 1]
+            Check(entry and entry[2]:find(name, 1, true) == 1, list[1] .. " " .. list[2] .. " " .. i .. ": "
+                .. tostring(entry and entry[2]))
+        end
+    end
+    for _, game in ipairs({ "billiards" }) do
+        local tables = Option(game, "deck")
+        for i, name in ipairs(NAMES) do
+            Check(tables[i + 1] and tables[i + 1][2] == name, game .. " table " .. i .. ": " .. tostring(tables[i + 1] and tables[i + 1][2]))
+        end
+    end
+end)
+
+Test("fonts: the cards' and buttons' own font is pushed through again when a window first opens", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.ToggleLobby()
+    Run(0.5)
+    local lobby = a.ns.lobbyWindow
+    local label = lobby.listButton.label
+    Check(tostring(label.font):find("Poppins"), "the List button isn't in Poppins: " .. tostring(label.font))
+    local fonts = {}
+    local set = label.SetFont
+    label.SetFont = function(self, file, height, flags)
+        fonts[#fonts + 1] = file
+        return set(self, file, height, flags)
+    end
+    a.ns.style.RefreshFonts(true)
+    Check(#fonts == 2 and not fonts[1]:find("Poppins") and fonts[2]:find("Poppins"),
+        "the label wasn't pushed through the game font and back: " .. table.concat(fonts, ", "))
+    local fellBack, setObject = false, label.SetFontObject
+    label.SetFont = function() return false end
+    label.SetFontObject = function() fellBack = true end
+    a.ns.style.RefreshFonts(true)
+    Check(fellBack, "a font that won't load leaves the text with none")
+    label.SetFont, label.SetFontObject = set, setObject
+    a.ns.style.RefreshFonts(true)
+    Check(tostring(label.font):find("Poppins"), "the font didn't come back once it loads")
+    fonts = {}
+    label.SetFont = function(self, file, height, flags)
+        fonts[#fonts + 1] = file
+        return set(self, file, height, flags)
+    end
+    a.ns.style.RefreshFonts()
+    Check(#fonts == 0, "an ordinary refresh pushes every font again")
+    label.SetFont = set
+    a:Slash("debug fonts")
+    Check(a:Said("Checked %d+ texts, %d+ not drawing"), "debug fonts didn't report")
+end)
+
+Test("lighting: each room's lights move its own way", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("chess", "normal")
+    Run(1)
+    local room = a.env.MaliGuildGamesGamechess.board.room
+    for key, moving in pairs({ cardroom = false, lounge = true, tavern = true, felden = true }) do
+        a.ns.SetGameOption("chess", "room", key)
+        Run(0.3)
+        Check((Strengths(room.lamps[1].halo) > 3) == moving, key .. (moving and "'s lamps hold still" or "'s lamps move"))
+    end
+    a.ns.tables.Leave()
+    Run(1)
+    -- Card tables: light from under the oval table instead of wall lamps, hollow
+    -- over the felt, breathing where the room breathes and steady in the Tavern.
+    for _, game in ipairs({ "holdem", "spades" }) do
+        if game == "holdem" then
+            a.ns.tables.CreatePractice("holdem", "normal", "cash", nil, 5)
+        else
+            a.ns.tables.CreatePractice("spades", "normal", "solo", nil, 1)
+        end
+        Run(1)
+        local board = game == "holdem" and HBoard(a) or a.env.MaliGuildGamesGamespades.board
+        local cardRoom = board.room
+        for key, moving in pairs({ cardroom = false, lounge = true, tavern = false, felden = true, terrace = false }) do
+            a.ns.SetGameOption(game, "room", key)
+            Run(0.3)
+            Check(cardRoom.oval.shown and cardRoom.oval.blend == "ADD" and cardRoom.underAlpha <= 0.35 + 1e-6,
+                game .. " " .. key .. ": no glow under the table, or it's the old bright one")
+            Check(tostring(cardRoom.oval.texture):find("room%-oval%-" .. (game == "holdem" and "holdem" or "cards")),
+                game .. ": the glow isn't drawn for this table")
+            Check(not cardRoom.lamps[1].halo.shown and not cardRoom.under[1].shown, game .. " " .. key .. ": wall lamps or a square glow")
+            Check((Strengths(cardRoom.oval) > 3) == moving, game .. " " .. key .. (moving and ": the glow holds still" or ": the glow moves"))
+        end
+        a.ns.tables.Leave()
+        Run(1)
+    end
+end)
+
+Test("lighting: billiards and chess light their play from above and below, inside the room", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("billiards", "normal", "eight", nil, 1)
+    Run(1)
+    local board = a.env.MaliGuildGamesGamebilliards.board
+    local room = board.room
+    local function Inside(piece)
+        local p1, p2 = piece.points[1], piece.points[2]
+        return p1[4] >= -room.reach[1] - 0.01 and -p1[5] >= -room.reach[2] - 0.01
+            and p2[4] <= room.w + room.reach[3] + 0.01 and -p2[5] <= room.h + room.reach[4] + 0.01
+    end
+    for _, key in ipairs({ "lounge", "tavern", "felden", "cardroom", "terrace" }) do
+        a.ns.SetGameOption("billiards", "room", key)
+        Run(0.3)
+        Check(not room.lamps[1].halo.shown and not room.lamps[2].halo.shown and not room.haze.shown,
+            key .. ": the room's lamps or haze light the floor under the table")
+        Check(#board.shines == 3 and board.shines[2].shown and board.shines[2].blend == "ADD", key .. ": no lamp over the table")
+        for _, piece in ipairs(room.under) do
+            Check(not piece.shown or Inside(piece), key .. ": the glow under the table reaches out of the room")
+        end
+        local p1, p2 = room.under[8].points[1], room.under[8].points[2]
+        Check(room.under[8].shown and tostring(room.under[8].texture):find("room%-under$") and room.underAlpha < 0.5
+            and -p2[5] + p1[5] <= 100.01 and -p2[5] + p1[5] > 40, key .. ": the glow under the table isn't the soft, close one")
+    end
+    a.ns.SetGameOption("billiards", "room", "tavern")
+    Run(0.3)
+    Check(Strengths(room.under[8]) == 1 and Strengths(board.shines[2]) == 1, "the tavern's candles flicker on the table")
+    a.ns.SetGameOption("billiards", "room", "felden")
+    Run(0.3)
+    Check(Strengths(room.under[8]) > 3 and Strengths(board.shines[2]) > 3, "the fel den's table light doesn't breathe")
+    a.ns.tables.Leave()
+    Run(1)
+
+    a.ns.tables.CreatePractice("chess", "normal")
+    Run(1)
+    local chessBoard = a.env.MaliGuildGamesGamechess.board
+    a.ns.SetGameOption("chess", "look", "modern")
+    Run(0.3)
+    Check(chessBoard.shine.shown and chessBoard.room.under[8].shown
+        and tostring(chessBoard.room.under[8].texture):find("room%-under$") and chessBoard.room.underAlpha < 0.45,
+        "the chess board has no lamp, or its glow isn't the soft, close one")
+    -- A window that fits the board tightly leaves no room past its edges.
+    local chessRoom = chessBoard.room
+    chessRoom:Extend(0, 0, 0, 0)
+    for _, piece in ipairs(chessRoom.under) do
+        if piece.shown then
+            local p1, p2 = piece.points[1], piece.points[2]
+            Check(p1[4] >= -0.01 and -p1[5] >= -0.01 and p2[4] <= chessRoom.w + 0.01 and -p2[5] <= chessRoom.h + 0.01,
+                "the glow under the chess board reaches out of the room")
+        end
+    end
+    Check(chessRoom.under[2].shown and chessRoom.under[8].shown, "the glow above or below the board was cut away")
+    for _, key in ipairs({ "cardroom", "lounge", "tavern", "felden", "terrace" }) do
+        a.ns.SetGameOption("chess", "room", key)
+        Run(0.2)
+        Check(chessBoard.room.key == key and chessBoard.shine.shown, key .. ": the chess board isn't lit")
+        Check(chessBoard.room.lamps[1].halo.shown == (key ~= "terrace"), key .. ": the lamps are wrong for the room")
+    end
+    a.ns.SetGameOption("chess", "look", "classic")
+    Run(0.3)
+    Check(not chessBoard.shine.shown, "the chess lamp still shines on the Classic board")
+    a.ns.SetGameOption("chess", "look", "modern")
+    Run(0.3)
+    Check(chessBoard.shine.shown, "the chess lamp didn't come back with Modern")
 end)
 
 Test("holdem: shown cards clear every nameplate, stack and each other", function()
@@ -5344,14 +6398,20 @@ Test("holdem: every room's lights stay inside the room", function()
                 local tl, br = light.points[1], light.points[2]
                 Check(tl and br and tl[1] == "TOPLEFT" and br[1] == "BOTTOMRIGHT", key .. ": a light isn't fitted")
                 local l, t, r, b = tl[4], -tl[5], br[4], -br[5]
-                Check(l >= 0 and t >= 0 and r <= w + 0.01 and b <= h + 0.01 and l < r and t < b,
+                local reach = room.reach
+                Check(l >= -reach[1] and t >= -reach[2] and r <= w + reach[3] + 0.01 and b <= h + reach[4] + 0.01
+                    and l < r and t < b,
                     key .. ": a light reaches outside the room")
                 local c = light.coords or { 0, 1, 0, 1 }
-                for i = 1, 4 do Check(c[i] >= 0 and c[i] <= 1, key .. ": a light's picture is cut wrong") end
+                for i = 1, 4 do Check(c[i] >= -1e-9 and c[i] <= 1 + 1e-9, key .. ": a light's picture is cut wrong") end
             end
         end
-        Check(lit >= 2, key .. " has no light")
+        Check(lit >= 2 and room.oval.shown, key .. " has no light")
     end
+    room:Extend(0, 0, 0, 0)
+    room:Apply("lounge")
+    local p1, p2 = room.oval.points[1], room.oval.points[2]
+    Check(p1[4] >= 0 and -p1[5] >= 0 and p2[4] <= w + 0.01 and -p2[5] <= h + 0.01, "the oval's glow spills out of a tight room")
 end)
 
 Test("holdem: without masks the table keeps the old look and no room", function()
@@ -5417,7 +6477,8 @@ Test("voices: each race and sex has its line, and your own comes from the game",
     Check(ns.VoiceKit("sigh", 1, 0) == 7914 and ns.VoiceKit("charge", 8, 1) == 2864, "human sigh, troll charge")
     Check(ns.VoiceKit("cheer", 95, 1) == 356821, "the newer races")
     Check(ns.VoiceKit("thank", 42, 0) == nil and ns.VoiceKit("dance", 1, 0) == nil, "made-up voices")
-    for _, emote in ipairs({ "thank", "charge", "sigh", "cheer", "laugh", "rasp" }) do
+    for _, emote in ipairs({ "thank", "charge", "sigh", "cheer", "laugh", "rasp", "hello", "bye", "yawn", "congratulate",
+        "nod", "no", "cry", "train" }) do
         for race = 1, 8 do
             Check(ns.VoiceKit(emote, race, 0) and ns.VoiceKit(emote, race, 1), emote .. " is missing for race " .. race)
         end
@@ -5440,7 +6501,6 @@ Test("holdem: character voices speak at the big moments, one at a time, and only
     local board = HBoard(a)
     local kits = VoiceKits(a)
     Check(a.ns.GameOption("holdem", "voices") == true, "voices should be on by default")
-    a.ns.SetGameOption("holdem", "voices", false)
     local function Voices()
         local list = {}
         for _, entry in ipairs(a.voiceLog or {}) do
@@ -5448,6 +6508,12 @@ Test("holdem: character voices speak at the big moments, one at a time, and only
         end
         return list
     end
+    Run(4)
+    local hellos = 0
+    for _, v in ipairs(Voices()) do if v.kit[1] == "hello" then hellos = hellos + 1 end end
+    Check(hellos == 3, "the three Jesters didn't each say hello as the table opened: " .. hellos)
+    a.ns.SetGameOption("holdem", "voices", false)
+    a.voiceLog = {}
     for _ = 1, 400 do
         if a:Visible(board.fold) then board.presets[3]:Click() board.raise:Click() end
         Run(0.1)
@@ -5505,7 +6571,7 @@ Test("holdem: character voices speak at the big moments, one at a time, and only
     a.ns.tables.Leave()
     Run(2)
     a.ns.tables.CreatePractice("holdem", "normal", "cash", { chips = "1000", blinds = "10" }, 3)
-    Run(1)
+    Run(7)
     local match = a.ns.match.Current()
     local state, me = match.state, a.ns.match.MySeat()
     a.voiceLog = {}
@@ -5630,11 +6696,2771 @@ Test("secret answers from the game are never tested as true or false", function(
     Check(a.ns.MyStatus() == "here", "a secret answer was used instead of the last known one")
 end)
 
+-- The crown sits on the dealer's plate alone while a game is on.
+local function CrownOnDealer(client, board, state)
+    local crowned = {}
+    for _, seat in pairs(board.seats) do
+        if client:Visible(seat.seatIndex and seat.plate.crown) then crowned[#crowned + 1] = seat.seatIndex end
+    end
+    if state.result or state.hand == 0 then return #crowned == 0 end
+    return #crowned == 1 and crowned[1] == state.dealer and board.seats[0].plate.dealer == nil
+end
+
+-- Spades -------------------------------------------------------------------------
+
+local function SBoard(client)
+    local window = client.env.MaliGuildGamesGamespades
+    return window and window.board
+end
+
+-- Takes this client's turn through its own board, the way Jester would play it.
+local function SpadesTurn(client)
+    local board, match = SBoard(client), client.ns.match.Current()
+    if not board or not match or match.result then return false end
+    local S = client.ns.games.spades
+    local state, mine = match.state, client.ns.match.MySeat()
+    if not mine or S.Turn(state) ~= mine or state.jester[state.turn] then return false end
+    if board.canLook then
+        board.hand[1].scripts.OnMouseUp(board.hand[1])
+        return true
+    end
+    local move = S.Choose(state, mine, "normal")
+    if client:Visible(board.bids) then
+        for _, button in pairs(board.bids.buttons) do
+            if button.move == move then
+                button:Click()
+                return true
+            end
+        end
+    elseif state.phase == "play" and move then
+        for _, card in ipairs(board.hand) do
+            if card.code == move:sub(2) and client:Visible(card) then
+                card.scripts.OnMouseUp(card)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function PlaySpades(clients, steps, onStep)
+    for _ = 1, steps do
+        if clients[1].ns.match.Current().result then break end
+        if onStep and onStep() then break end
+        for _, client in ipairs(clients) do SpadesTurn(client) end
+        Run(0.4)
+    end
+end
+
+local function SpadesTable(names, watcher, mode, rules)
+    local clients = {}
+    for i, name in ipairs(names) do clients[i] = Client(name) end
+    local w = watcher and Client(watcher)
+    for _, client in ipairs(clients) do client:Login() end
+    if w then w:Login() end
+    Run(10)
+    local host = clients[1]
+    host.ns.tables.Create("spades", true, true, mode or "solo", rules)
+    Run(3)
+    local id = host.ns.tables.Mine().id
+    for i = 2, #clients do
+        Check(clients[i].ns.tables.Sit(id, 0), clients[i].name .. " couldn't sit")
+        Run(3)
+    end
+    if w then
+        w.ns.tables.Watch(id)
+        Run(3)
+    end
+    Check(host.ns.tables.Start(), "the table wouldn't start")
+    Run(4)
+    return clients, w, id
+end
+
+local function SpadesSave(client)
+    return client.ns.games.spades.Save(client.ns.match.Current().state)
+end
+
+Test("spades practice: three Jesters fill the table, and a hand plays out through the board", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(41)
+    a.ns.tables.CreatePractice("spades", "normal", "solo", nil, 1)
+    Run(1)
+    local t = a.ns.tables.Mine()
+    Check(#t.seats == 4 and a.ns.tables.IsBot(t.seats[4]), "the practice table isn't full of Jesters")
+    local S = a.ns.games.spades
+    local board = SBoard(a)
+    local dimmed, refused, bid = false, false, false
+    PlaySpades({ a }, 400, function()
+        local state = a.ns.match.Current().state
+        if a:Visible(board.bids) then
+            bid = true
+            Check(not a:Visible(board.bids.blind), "Blind 0 offered at a table without blind nil")
+        end
+        if state.turn == 1 and state.phase == "play" and #S.Trick(state) > 0 then
+            for _, card in ipairs(board.hand) do
+                if a:Visible(card) and not card.live then
+                    dimmed = dimmed or card.shade.vertex[4] > 0
+                    local seq = a.ns.match.Current().seq
+                    card.scripts.OnMouseUp(card)
+                    refused = refused or a.ns.match.Current().seq == seq
+                end
+            end
+        end
+        return state.hand >= 2
+    end)
+    local state = a.ns.match.Current().state
+    Check(bid, "never offered a bid")
+    Check(state.hand >= 2, "the first hand never finished")
+    Check(dimmed and refused, "cards that can't be played weren't dimmed, or played anyway")
+    local total = 0
+    for seat = 1, 4 do total = total + math.abs(state.scores[seat]) end
+    Check(total > 0, "nobody scored")
+    Check(board.score.rows[1].cells[2].text == tostring(state.scores[1]), "the score panel is behind")
+end)
+
+Test("spades: the new table window has a House rules tab, only for games with house rules", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a:Slash("")
+    a:Button("New table"):Click()
+    local window = a.env.MaliGuildGamesNewTable
+    local function Pick(dropdown, label)
+        dropdown:Click()
+        for _, f in ipairs(a.frames) do
+            if f.kind == "Button" and type(f.text) == "table" and f.text.text == label and a:Visible(f) then
+                f:Click()
+                return
+            end
+        end
+        error("no menu row " .. label)
+    end
+    Pick(window.game, "Darts")
+    Check(not a:Visible(window.tabs), "darts has no house rules but shows tabs")
+    Pick(window.game, "Spades")
+    Check(a:Visible(window.tabs) and a:Visible(window.open), "no tabs, or the Table tab isn't showing")
+    Check(window.mode.shown and window.mode:GetText() ~= nil, "no mode picker")
+    window.houseTab:Click()
+    local panel = window.housePanels.spades
+    Check(a:Visible(panel) and not a:Visible(window.open), "the House rules tab didn't take over")
+    Check(#panel.rows == 5 and a:Text("^Two jokers join"), "the house rules or their explanations are missing")
+    for _, row in ipairs(panel.rows) do
+        if row.rule.key == "jokers" or row.rule.key == "blind" then row:Click() end
+    end
+    Pick(panel.rows[5], "300")
+    window.tableTab:Click()
+    Check(a:Visible(window.open), "couldn't go back to the Table tab")
+    Check(window.modeLabel.text == "Play as", "the mode isn't labelled for Spades: " .. tostring(window.modeLabel.text))
+    Pick(window.mode, "Teams")
+    a:Button("Create"):Click()
+    Run(1)
+    local t = a.ns.tables.Mine()
+    Check(t.mode == "partners" and t.rules == "jokers=1,blind=1,target=300", "rules " .. tostring(t.rules))
+    Check(a.ns.TableRulesLabel("spades", t.rules):find("Jokers high"), "the table doesn't list its house rules")
+end)
+
+Test("spades guild table: cards go privately, Jester's seat moves through the dealer, and hands agree everywhere", function()
+    local clients, w = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" }, "Pell Quickfoot")
+    local a, b, c = clients[1], clients[2], clients[3]
+    local S = a.ns.games.spades
+    local state = a.ns.match.Current().state
+    Check(state.hand == 1 and state.jester[4] and not state.jester[2], "seat 4 isn't Jester's")
+    Check(a.env.MaliGuildGamesGamespades.title.text:find("Jangles"), "the title leaves out Jester's seat")
+    local t = a.ns.tables.Mine()
+    Check(a.ns.voices.Of(t, 4) == nil and a.ns.voices.Of(t, 4, true) ~= nil, "Jester's guild seat has no voice")
+    for seat, client in ipairs(clients) do
+        local mine = client.ns.match.Current().state
+        Check(client.ns.games.spades.Hole(mine, seat) == S.Deal(state, seat), client.name .. " doesn't have their own cards")
+        for other = 1, 4 do
+            if other ~= seat and seat ~= 1 then
+                Check(client.ns.games.spades.Hole(mine, other) == nil, client.name .. " can see seat " .. other)
+            end
+        end
+    end
+    Check(next(w.ns.charDB.spadesHole or {}) == nil, "the watcher was sent cards")
+    Check(not w:Visible(SBoard(w).hand[1]), "the watcher's board shows a hand")
+    for _, message in ipairs(a.sent) do
+        if message.text:match("^%d+:HOLE") then
+            Check(message.chatType == "WHISPER" and message.target ~= "Pell Quickfoot", "cards went somewhere public")
+        else
+            for seat = 2, 4 do
+                Check(not message.text:find(S.Deal(state, seat), 1, true), "a hand went out in public")
+            end
+        end
+    end
+    local jesterMoves = 0
+    PlaySpades(clients, 600, function()
+        local now = a.ns.match.Current().state
+        jesterMoves = 0
+        for _, m in ipairs(a.sent) do
+            if m.text:match(":MOVE:") and m.text:match("\tj4") or m.text:match(":j4[blpr]") then jesterMoves = jesterMoves + 1 end
+        end
+        return now.hand >= 2
+    end)
+    Run(5)
+    state = a.ns.match.Current().state
+    Check(state.hand >= 2 or state.last, "the hand never finished")
+    Check(jesterMoves > 0, "the host never moved for Jester's seat")
+    for _, client in ipairs({ b, c, w }) do
+        Check(SpadesSave(client) == SpadesSave(a), client.name .. " sees a different game")
+    end
+    for seat = 1, 4 do Check(not state.cheat[seat], "an honest hand looked like a cheat") end
+end)
+
+Test("spades guild table: playing off-suit is caught when the hands are shown", function()
+    math.randomseed(8)
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" })
+    local a, b = clients[1], clients[2]
+    local S = b.ns.games.spades
+    local cheated = false
+    PlaySpades(clients, 900, function()
+        local match = b.ns.match.Current()
+        local state = match.state
+        if not cheated and state.phase == "play" and state.turn == 2 then
+            local hand = S.Hand(state, 2) or {}
+            local trick = S.Trick(state)
+            local rules = S.Rules(state)
+            if #trick > 0 then
+                for _, card in ipairs(hand) do
+                    if not rules:CanPlay(hand, card, trick, state.broken) then
+                        cheated = b.ns.match.Play("p" .. card)
+                        break
+                    end
+                end
+            end
+        end
+        local now = a.ns.match.Current().state
+        return cheated and now.phase == "deal" and now.last ~= nil
+    end)
+    Run(3)
+    Check(cheated, "Ithras never got the chance to cheat")
+    local state = a.ns.match.Current().state
+    Check(state.cheat[2], "the host didn't catch the renege")
+    Check(clients[3].ns.match.Current().state.cheat[2], "Cara didn't catch it")
+    Check(state.last[2].delta < 0, "the renege still scored")
+end)
+
+Test("spades guild table: a made-up hand at the end is refused", function()
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor" })
+    local a, b = clients[1], clients[2]
+    local S = a.ns.games.spades
+    b.ns.match.Current().game = setmetatable({ Automatic = function() return false end }, { __index = S })
+    PlaySpades(clients, 900, function()
+        local state = a.ns.match.Current().state
+        b.ns.match.Current().game = setmetatable({ Automatic = function() return false end }, { __index = S })
+        return state.phase == "show" and state.turn == 2
+    end)
+    local state = a.ns.match.Current().state
+    Check(state.phase == "show" and state.turn == 2, "never got Ithras to the end of the hand")
+    local real, salt = S.Hole(b.ns.match.Current().state, 2)
+    local mine = S.Hole(state, 1)
+    Check(not b.ns.match.Play("r" .. mine .. salt), "Ithras's own addon let a made-up hand through")
+    local match = b.ns.match.Current()
+    b.ns.net.ToTable(b.ns.tables.Where(b.ns.player), "MOVE",
+        { match.tableId, match.gameNumber, match.seq + 1, 2, "r" .. mine .. salt, "0000" })
+    Run(2)
+    Check(a.ns.match.Current().state.revealed[2] == nil, "the host took a hand that wasn't dealt")
+    Check(real ~= mine, "the test hands are the same")
+end)
+
+Test("spades guild table: blind nil keeps your cards back until you look", function()
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor" }, nil, "solo", { blind = true })
+    local a, b = clients[1], clients[2]
+    local S = b.ns.games.spades
+    for _ = 1, 40 do
+        if b.ns.match.Current().state.turn == 2 then break end
+        SpadesTurn(a)
+        Run(0.5)
+    end
+    local state = b.ns.match.Current().state
+    Check(state.phase == "bid" and state.turn == 2, "never Ithras's bid")
+    Check(S.Hole(state, 2) == nil, "the dealer sent Ithras's cards before he looked")
+    local board = SBoard(b)
+    Check(b:Visible(board.bids) and b:Visible(board.bids.blind), "no Blind 0 choice")
+    Check(not board.bids.buttons[3]:IsEnabled(), "could bid a number without looking")
+    board.hand[1].scripts.OnMouseUp(board.hand[1])
+    Run(3)
+    state = b.ns.match.Current().state
+    Check(state.looked[2] and S.Hole(state, 2), "looking didn't bring the cards")
+    Check(b:Visible(board.bids) and not b:Visible(board.bids.blind) and board.bids.buttons[3]:IsEnabled()
+        and board.hand[1].code ~= nil, "the cards or the bids didn't show")
+end)
+
+Test("spades table: plates show took / bid and cards left, the score sits lower left, and spades break with a flash", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(12)
+    a.ns.tables.CreatePractice("spades", "normal", "solo")
+    local S = a.ns.games.spades
+    local board = SBoard(a)
+    local flashed, called, checked = false, false, false
+    PlaySpades({ a }, 400, function()
+        local state = a.ns.match.Current().state
+        Check(CrownOnDealer(a, board, state), "the crown isn't on the Spades dealer")
+        if board.flash.shown then flashed = true end
+        for _, entry in ipairs(board.floatKit.list) do
+            if entry.key == "moment" then called = true end
+        end
+        if state.phase == "play" and #S.Plays(state) > 8 and not checked then
+            checked = true
+            for _, seat in pairs(board.seats) do
+                local s = seat.seatIndex
+                local plate = seat.plate
+                if state.bids[s] ~= "n" then
+                    Check(plate.detail.text == state.taken[s] .. " / " .. state.bids[s], "plate reads " .. tostring(plate.detail.text))
+                end
+                if seat.pos ~= 0 then
+                    local held = 13
+                    for _, play in ipairs(S.Plays(state)) do if play.seat == s then held = held - 1 end end
+                    Check(plate.back.shown and plate.count.text == tostring(held), "cards left reads " .. tostring(plate.count.text))
+                end
+                Check(plate.name:GetWidth() + 45 <= 150 - 34 and plate.detail:GetWidth() + 45 <= 150 - 34, "the words run under the card")
+            end
+            Check(board.score.title.text == "Single to 500", "score title " .. tostring(board.score.title.text))
+            Check(board.score.rows[1].cells[1].text == state.taken[1] .. " / " .. tostring(state.bids[1]), "score hand column")
+        end
+        return state.hand >= 2
+    end)
+    Check(checked, "never got far enough into a hand")
+    Check(flashed, "breaking spades didn't flash")
+    Check(called, "breaking spades wasn't called out")
+end)
+
+Test("spades: the bid pops up over your plate with Jester's pick, and the score takes the corner of a wide window", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(4)
+    a.ns.tables.CreatePractice("spades", "normal", "solo")
+    local S = a.ns.games.spades
+    local window = a.env.MaliGuildGamesGamespades
+    local board = window.board
+    for _ = 1, 40 do
+        if a:Visible(board.bids) then break end
+        Run(0.5)
+    end
+    Check(a:Visible(board.bids), "never my bid")
+    local state = a.ns.match.Current().state
+    local pick = S.Choose(state, 1, "normal")
+    local green = 0
+    for _, button in pairs(board.bids.buttons) do
+        if button.fillColor[2] == 0.4 then
+            green = green + 1
+            Check(button.move == pick, "the green bid isn't Jester's pick")
+        end
+    end
+    Check(green == 1, "expected one green bid, got " .. green)
+    local point = board.bids.points[1]
+    Check(point[1] == "BOTTOM" and -point[5] < 472 - 22, "the bid box isn't over my plate")
+    for _, button in pairs(board.bids.buttons) do
+        if button.move == pick then button:Click() end
+    end
+    Run(0.2)
+    Check(not a:Visible(board.bids), "the bid box stayed after I bid")
+    window:SetSize(1800, 840)
+    window.grip.scripts.OnMouseUp(window.grip)
+    local spot = board.score.points[1]
+    Check(spot[1] == "BOTTOMLEFT" and spot[4] < 0, "the score didn't take the window's corner")
+    window:SetSize(930, 840)
+    window.grip.scripts.OnMouseUp(window.grip)
+    spot = board.score.points[1]
+    Check(spot[1] == "TOPLEFT" and spot[4] == 12, "the score didn't come back beside the hand")
+end)
+
+Test("spades: Resign ends a practice game, and at a guild table it's Leave and Jester plays on", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("spades", "normal", "solo")
+    Run(3)
+    local window = a.env.MaliGuildGamesGamespades
+    Check(window.resign.text == "Resign" or window.resign:GetText() == "Resign", "practice should say Resign")
+    window.resign:Click()
+    Run(1)
+    Check(not a.ns.match.Current().result, "one click resigned without asking")
+    Check(window.resign:GetText() == "Really resign?", "the first click didn't ask: " .. tostring(window.resign:GetText()))
+    Run(3)
+    Check(window.resign:GetText() == "Resign" and not a.ns.match.Current().result,
+        "the question didn't go back to Resign after a few seconds")
+    window.resign:Click()
+    Run(1)
+    window.resign:Click()
+    Run(5)
+    local match = a.ns.match.Current()
+    Check(match.result and match.result.resigned == 1 and match.result.winner ~= 1, "resigning didn't end the practice game")
+    Check(a:Said("You resigned") or a:Text("^You resigned"), "no word that I resigned")
+
+    Reset()
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" })
+    local host, b, c = clients[1], clients[2], clients[3]
+    local guest = b.env.MaliGuildGamesGamespades
+    Check(guest.resign:GetText() == "Leave", "a guild table should say Leave: " .. tostring(guest.resign:GetText()))
+    guest.resign:Click()
+    Run(1)
+    Check(guest.resign:GetText() == "Really leave?" and b.ns.tables.Where(b.ns.player),
+        "Leave should ask first: " .. tostring(guest.resign:GetText()))
+    guest.resign:Click()
+    Run(4)
+    Check(not b.ns.tables.Where(b.ns.player), "Leave didn't take Ithras from the table")
+    local state = host.ns.match.Current().state
+    Check(state.jester[2] and not host.ns.match.Current().result, "Ithras's seat didn't pass to Jester")
+    local hand = state.hand
+    PlaySpades({ host, c }, 900, function() return host.ns.match.Current().state.hand > hand end)
+    Check(host.ns.match.Current().state.hand > hand, "the game stalled after Ithras left")
+end)
+
+Test("spades guild table: the your-turn ping is only for your own moves, and the card clock sleeps away from guild tables", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    Check(not a.ns.cardnet.Awake(), "the card clock runs with no table")
+    a.ns.tables.CreatePractice("spades", "normal", "solo")
+    Run(1)
+    Check(not a.ns.cardnet.Awake(), "the card clock runs at practice")
+    a.ns.tables.Leave()
+    Run(1)
+    Reset()
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor" })
+    local host = clients[1]
+    Check(host.ns.cardnet.Awake(), "the card clock sleeps at a guild table")
+    local S = host.ns.games.spades
+    local sawJester, sawMine = false, false
+    for _ = 1, 200 do
+        local state = host.ns.match.Current().state
+        if state.phase == "bid" or state.phase == "play" then
+            if state.jester[state.turn] then
+                sawJester = true
+                Check(not host.ns.match.MyMove(), "a Jester seat's move counted as mine")
+            elseif state.turn == 1 then
+                sawMine = true
+                Check(host.ns.match.MyMove(), "my own turn didn't count as mine")
+            end
+        end
+        if sawJester and sawMine then break end
+        for _, client in ipairs(clients) do SpadesTurn(client) end
+        Run(0.4)
+    end
+    Check(sawJester and sawMine, "never saw both a Jester turn and mine")
+end)
+
+Test("spades guild table: at a Blind 0 table the clock looks and bids together for a player who walked away", function()
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor" }, nil, "solo", { blind = true })
+    local a = clients[1]
+    for _ = 1, 40 do
+        if a.ns.match.Current().state.turn == 2 then break end
+        SpadesTurn(a)
+        Run(0.5)
+    end
+    Check(a.ns.match.Current().state.turn == 2, "never Ithras's bid")
+    Run(63)
+    local state = a.ns.match.Current().state
+    Check(state.looked[2] and state.bids[2] ~= nil, "the clock didn't look and bid in one go")
+end)
+
+Test("spades guild table: whole hands with 15% of messages lost still agree everywhere", function()
+    math.randomseed(99)
+    for _, mode in ipairs({ "solo", "partners" }) do
+        Reset()
+        local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" }, nil, mode)
+        local a = clients[1]
+        world.drop = function() return math.random() < 0.15 end
+        PlaySpades(clients, 2500, function()
+            local state = a.ns.match.Current().state
+            return state.hand >= 3
+        end)
+        world.drop = nil
+        Run(20)
+        local state = a.ns.match.Current().state
+        Check(state.hand >= 3, mode .. ": stalled at hand " .. state.hand .. ", phase " .. state.phase)
+        for i = 2, 3 do
+            Check(SpadesSave(clients[i]) == SpadesSave(a), mode .. ": " .. clients[i].name .. " ended with a different game")
+        end
+    end
+end)
+
+Test("spades: the log in the top left keeps the last four moments, with who took each trick and with what", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(21)
+    a.ns.tables.CreatePractice("spades", "normal", "solo")
+    local S = a.ns.games.spades
+    local board = SBoard(a)
+    Check(not a:Visible(board.log), "the log shows before anything happened")
+    local sawTrick, sawBid, sawBroken, sawHand = false, false, false, false
+    PlaySpades({ a }, 500, function()
+        for _, entry in ipairs(board.log.history) do
+            sawBid = sawBid or entry:find(" bid ") ~= nil
+            sawBroken = sawBroken or entry:find("broke spades") ~= nil
+            sawHand = sawHand or entry:find("^Hand %d+ over, you [+-]%d+") ~= nil
+            if entry:find("took it with") then
+                sawTrick = true
+                Check(entry:find("suit%-[shdc]") and entry:find("%(%d+/%d+%)"), "a trick line lacks its card or tally: " .. entry)
+            end
+        end
+        Check(#board.log.history <= 4, "the log kept more than four lines")
+        return a.ns.match.Current().state.hand >= 2 and sawHand
+    end)
+    Check(sawBid and sawTrick and sawBroken and sawHand, "the log missed a kind of moment")
+    Check(a:Visible(board.log) and board.log.points[1][1] == "TOPLEFT", "the log isn't up in the top left")
+    local plate = board.seats[1].plate
+    Check(-board.log.points[1][5] + board.log:GetHeight() < -plate.points[1][5] - plate:GetHeight() / 2,
+        "the log runs into the left nameplate")
+    local last = board.log.lines[4]
+    Check(last.text == board.log.history[#board.log.history] and last:GetAlpha() == 1, "the newest line isn't at the bottom, brightest")
+end)
+
+Test("spades: a Partners win names both partners", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("spades", "normal", "partners")
+    local t = a.ns.tables.Mine()
+    Check(a.ns.ResultText(t, { winner = 3, with = 1 }, "") == "You and Jinx win!", a.ns.ResultText(t, { winner = 3, with = 1 }, ""))
+    Check(a.ns.ResultText(t, { winner = 2, with = 4 }, "") == "Jester and Jangles win.", "the other side's win reads wrong")
+    Run(2)
+    local score = SBoard(a).score
+    Check(score.title.text == "Teams to 500" and score.rows[1].name.text == "Us" and score.rows[2].name.text == "Them"
+        and not score.rows[3].name.shown, "the Teams score panel")
+end)
+
+Test("spades practice: on a blind nil table your own cards stay face down until you look", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("spades", "normal", "solo", { blind = true })
+    local board = SBoard(a)
+    for _ = 1, 40 do
+        if board.canLook then break end
+        Run(0.5)
+    end
+    Check(board.canLook and a:Visible(board.bids.blind), "never my bid")
+    local shown = 0
+    for _, card in ipairs(board.hand) do
+        if a:Visible(card) then
+            shown = shown + 1
+            Check(card.down and card.code == nil, "a card showed its face before I looked")
+        end
+    end
+    Check(shown == 13, "the hand isn't on the table face down")
+    board.hand[5].scripts.OnMouseUp(board.hand[5])
+    Run(0.5)
+    Check(board.hand[1].code ~= nil and not board.hand[1].down, "looking didn't turn the cards over")
+end)
+
+Test("spades guild table: a lost deal is asked for again, and a /reload keeps your cards", function()
+    Reset()
+    local dropped = 0
+    world.drop = function(text, other)
+        if text:match("^%d+:HOLE") and other.name == "Ithras Grimvalor" and dropped == 0 then
+            dropped = 1
+            return true
+        end
+    end
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor" })
+    Run(5)
+    world.drop = nil
+    local b = clients[2]
+    local S = b.ns.games.spades
+    local cards = S.Hole(b.ns.match.Current().state, 2)
+    Check(dropped == 1 and cards and b:Count("HOLEREQ") >= 1, "the lost deal wasn't asked for again")
+    local b2 = Client("Ithras Grimvalor")
+    b2.env.MaliGuildGamesCharDB = b.env.MaliGuildGamesCharDB
+    b2.env.MaliGuildGamesDB = b.env.MaliGuildGamesDB
+    b.online = false
+    b2:Login()
+    Run(10)
+    local back = b2.ns.match.Current()
+    Check(back and b2.ns.games.spades.Hole(back.state, 2) == cards, "the cards didn't come back after the reload")
+end)
+
+Test("spades guild table: a player who leaves hands the seat to Jester, and the game plays on", function()
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" })
+    local a, b, c = clients[1], clients[2], clients[3]
+    PlaySpades(clients, 20)
+    c.ns.tables.Leave()
+    Run(4)
+    local state = a.ns.match.Current().state
+    Check(state.jester[3] and not a.ns.match.Current().result, "Cara's seat didn't pass to Jester")
+    local hand = state.hand
+    PlaySpades({ a, b }, 900, function() return a.ns.match.Current().state.hand > hand end)
+    Run(2)
+    Check(a.ns.match.Current().state.hand > hand, "the game stalled after Cara left")
+    Check(SpadesSave(b) == SpadesSave(a), "Ithras sees a different game")
+end)
+
+Test("spades guild table: the turn clock plays Jester's move for a player who walks away", function()
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor" })
+    local a, b = clients[1], clients[2]
+    local away
+    for _ = 1, 80 do
+        local match = a.ns.match.Current()
+        if match.state.turn == 2 and match.state.phase == "bid" then away = match.seq break end
+        SpadesTurn(a)
+        Run(0.5)
+    end
+    Check(away, "Ithras's turn never came")
+    Run(30)
+    Check(a.ns.match.Current().seq == away, "Ithras was moved before his time ran out")
+    Run(32)
+    Check(a.ns.match.Current().seq > away and a.ns.match.Current().state.bids[2] ~= nil, "the clock never bid for Ithras")
+end)
+
+-- Hearts and 31 -------------------------------------------------------------------
+
+local function GameBoard(client, id)
+    local window = client.env["MaliGuildGamesGame" .. id]
+    return window and window.board
+end
+
+local function CardTable(id, names, watcher, rules)
+    local clients = {}
+    for i, name in ipairs(names) do clients[i] = Client(name) end
+    local w = watcher and Client(watcher)
+    for _, client in ipairs(clients) do client:Login() end
+    if w then w:Login() end
+    Run(10)
+    local host = clients[1]
+    host.ns.tables.Create(id, true, true, nil, rules)
+    Run(3)
+    local tid = host.ns.tables.Mine().id
+    for i = 2, #clients do
+        Check(clients[i].ns.tables.Sit(tid, 0), clients[i].name .. " couldn't sit")
+        Run(3)
+    end
+    if w then
+        w.ns.tables.Watch(tid)
+        Run(3)
+    end
+    Check(host.ns.tables.Start(), "the table wouldn't start")
+    Run(4)
+    return clients, w, tid
+end
+
+-- Takes this client's Hearts turn through its own board.
+local function HeartsTurn(client)
+    local board, match = GameBoard(client, "hearts"), client.ns.match.Current()
+    if not board or not match or match.result then return false end
+    local H = client.ns.games.hearts
+    local state, mine = match.state, client.ns.match.MySeat()
+    if not mine or H.Turn(state) ~= mine or state.jester[state.turn] then return false end
+    if state.phase == "pass" and board.passing then
+        local want = {}
+        local hand = H.Hand(state, mine)
+        if not hand then return false end
+        local pick = H.PassCards(hand)
+        for i = 1, 6, 2 do want[pick:sub(i, i + 1)] = true end
+        for _, card in ipairs(board.hand) do
+            if client:Visible(card) and want[card.code] and not card.picked then card.scripts.OnMouseUp(card) end
+        end
+        if board.pass.go:IsEnabled() then
+            board.pass.go:Click()
+            return true
+        end
+        return false
+    elseif state.phase == "play" then
+        local move = H.Choose(state, mine, "normal")
+        for _, card in ipairs(board.hand) do
+            if move and card.code == move:sub(2) and client:Visible(card) then
+                card.scripts.OnMouseUp(card)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Takes this client's 31 turn through its own board.
+local function ThirtyOneTurn(client)
+    local board, match = GameBoard(client, "thirtyone"), client.ns.match.Current()
+    if not board or not match or match.result then return false end
+    local O = client.ns.games.thirtyone
+    local state, mine = match.state, client.ns.match.MySeat()
+    if not mine or O.Turn(state) ~= mine or state.jester[state.turn] then return false end
+    local move = O.Choose(state, mine, "normal")
+    if not move then return false end
+    if move == "k" then
+        local top = board.deck[#board.deck]
+        top.scripts.OnMouseUp(top)
+    elseif move == "u" then
+        board.pile.scripts.OnMouseUp(board.pile)
+    elseif move == "n" then
+        if not client:Visible(board.knock) then return false end
+        board.knock:Click()
+    elseif move:sub(1, 1) == "x" then
+        for _, card in ipairs(board.mine) do
+            if card.code == move:sub(2, 3) and client:Visible(card) then
+                card.scripts.OnMouseUp(card)
+                return true
+            end
+        end
+        return false
+    else
+        return false
+    end
+    return true
+end
+
+local function PlayRound(clients, steps, turn, onStep)
+    for _ = 1, steps do
+        if clients[1].ns.match.Current().result then break end
+        if onStep and onStep() then break end
+        for _, client in ipairs(clients) do turn(client) end
+        Run(0.4)
+    end
+end
+
+local function Saved(client)
+    local match = client.ns.match.Current()
+    return match.game.Save(match.state)
+end
+
+Test("hearts practice: three Jesters fill the table, and hands play out through the board, passes and all", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(43)
+    a.ns.tables.CreatePractice("hearts", "normal", nil, nil, 1)
+    Run(1)
+    local t = a.ns.tables.Mine()
+    Check(#t.seats == 4 and a.ns.tables.IsBot(t.seats[2]) and a.ns.tables.IsBot(t.seats[4]), "Jesters didn't fill the table")
+    local H = a.ns.games.hearts
+    local board = GameBoard(a, "hearts")
+    local passed, refused, capped, banner = false, false, false, false
+    PlayRound({ a }, 600, HeartsTurn, function()
+        local state = a.ns.match.Current().state
+        if state.phase == "pass" and state.passes[1] then passed = true end
+        Check(CrownOnDealer(a, board, state), "the crown isn't on the Hearts dealer")
+        if board.passing and not capped then
+            for _, card in ipairs(board.hand) do
+                if a:Visible(card) then card.scripts.OnMouseUp(card) end
+            end
+            local count = 0
+            for _ in pairs(board.picked) do count = count + 1 end
+            Check(count == 3, count .. " cards picked to pass")
+            capped = true
+            board.picked = {}
+            board:Paint()
+        end
+        local hearted = false
+        for _, play in ipairs(H.Plays(state)) do hearted = hearted or play.card:sub(2, 2) == "h" end
+        if state.phase == "play" and hearted then
+            Check(a:Visible(board.broken) and board.broken.title == "Hearts are broken",
+                "a heart went and the broken heart didn't show in your plate")
+            banner = true
+        end
+        if state.phase == "play" and state.turn == 1 and #H.Trick(state) > 0 then
+            for _, card in ipairs(board.hand) do
+                if a:Visible(card) and not card.live then
+                    local seq = a.ns.match.Current().seq
+                    card.scripts.OnMouseUp(card)
+                    refused = refused or a.ns.match.Current().seq == seq
+                end
+            end
+        end
+        return state.hand >= 3
+    end)
+    local state = a.ns.match.Current().state
+    Check(state.hand >= 3, "the game stalled in hand " .. state.hand .. ", phase " .. state.phase)
+    Check(passed, "you never passed")
+    Check(capped and banner, "never checked the pass picks or the hearts broken line")
+    Check(refused, "a card you couldn't play went anyway")
+    Check(board.score.rows[1].cells[2].text == tostring(state.scores[1]), "the score panel is behind")
+    Check(board.score.title.text == "Hearts to 100", "score title " .. tostring(board.score.title.text))
+    local over = H.Load(H.Save(state))
+    over.result = { winner = 2 }
+    board:Update(over, 1, false, over.result)
+    Check(CrownOnDealer(a, board, over), "the dealer's crown stayed after the game ended")
+end)
+
+Test("hearts guild table: passes go masked, the cards passed come by whisper, and hands agree everywhere", function()
+    math.randomseed(7)
+    local clients, w = CardTable("hearts", { "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" }, "Pell Quickfoot")
+    local a, b, c = clients[1], clients[2], clients[3]
+    local H = a.ns.games.hearts
+    local state = a.ns.match.Current().state
+    Check(state.jester[4] and not state.jester[2], "seat 4 isn't Jester's")
+    local passes
+    PlayRound(clients, 400, HeartsTurn, function()
+        local now = a.ns.match.Current().state
+        if now.phase == "start" or now.phase == "play" then
+            passes = passes or {}
+            for seat = 1, 4 do passes[seat] = passes[seat] or H.Passed(now, seat) end
+        end
+        return now.phase == "play" and now.history ~= ""
+    end)
+    state = a.ns.match.Current().state
+    Check(passes and passes[2] and passes[3], "the passes never went through")
+    for seat, client in ipairs(clients) do
+        local mine = client.ns.match.Current().state
+        Check(client.ns.games.hearts.Held(mine, seat), client.name .. " doesn't hold their cards after the pass")
+        local hand = client.ns.games.hearts.Hand(mine, seat)
+        local from = H.PassFrom(mine, seat)
+        local got = {}
+        for _, card in ipairs(hand) do got[card] = true end
+        for i = 1, 6, 2 do
+            local card = passes[from]:sub(i, i + 1)
+            Check(got[card] or H.Plays(mine)[1].card == card, client.name .. " didn't get " .. card .. " from seat " .. from)
+        end
+        if seat ~= 1 then
+            for other = 1, 4 do
+                if other ~= seat then Check(client.ns.games.hearts.Hole(mine, other) == nil, client.name .. " can see seat " .. other) end
+            end
+        end
+    end
+    Check(next(w.ns.charDB.heartsHole or {}) == nil, "the watcher was sent cards")
+    for _, message in ipairs(a.sent) do
+        if not message.text:match("^%d+:HOLE") then
+            for seat = 2, 4 do
+                Check(not message.text:find(passes[seat], 1, true), "a pass went out in public")
+                Check(not message.text:find(H.Deal(state, seat):sub(1, 26), 1, true), "a hand went out in public")
+            end
+        else
+            Check(message.chatType == "WHISPER" and message.target ~= "Pell Quickfoot", "cards went somewhere public")
+        end
+    end
+    for _, client in ipairs({ b, c }) do
+        for _, message in ipairs(client.sent) do
+            for i = 1, 6, 2 do
+                local card = passes[client == b and 2 or 3]:sub(i, i + 1)
+                Check(not message.text:find(":x" .. card) and not message.text:find("\tx" .. card), client.name .. " sent a pass in the clear")
+            end
+        end
+    end
+    PlayRound(clients, 900, HeartsTurn, function() return a.ns.match.Current().state.hand >= 2 end)
+    Run(5)
+    state = a.ns.match.Current().state
+    Check(state.hand >= 2, "the hand never finished")
+    for seat = 1, 4 do Check(not state.cheat[seat], "an honest hand looked like a cheat") end
+    for _, client in ipairs({ b, c, w }) do
+        Check(Saved(client) == Saved(a), client.name .. " sees a different game")
+    end
+end)
+
+Test("hearts guild table: whole hands with 15% of messages lost still agree everywhere", function()
+    math.randomseed(98)
+    Reset()
+    local clients = CardTable("hearts", { "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" })
+    local a = clients[1]
+    world.drop = function() return math.random() < 0.15 end
+    PlayRound(clients, 2500, HeartsTurn, function() return a.ns.match.Current().state.hand >= 3 end)
+    world.drop = nil
+    Run(20)
+    local state = a.ns.match.Current().state
+    Check(state.hand >= 3, "stalled at hand " .. state.hand .. ", phase " .. state.phase)
+    for i = 2, 3 do
+        Check(Saved(clients[i]) == Saved(a), clients[i].name .. " ended with a different game")
+    end
+end)
+
+Test("31 practice: rounds play through the board, chips go into the pot, and Knock waits for a full round", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(17)
+    a.ns.tables.CreatePractice("thirtyone", "normal", nil, nil, 1)
+    Run(1)
+    local O = a.ns.games.thirtyone
+    local board = GameBoard(a, "thirtyone")
+    local early, late, took, showdown = false, false, false, false
+    local left, right = board.seats[1].plate.points[1], board.seats[3].plate.points[1]
+    Check(left[5] == right[5], "the side plates aren't level")
+    local function Clearance()
+        local plate = board.seats[0].plate
+        local bottom = -plate.points[1][5] + plate:GetHeight() / 2
+        local gap = math.huge
+        for _, card in ipairs(board.mine) do
+            if a:Visible(card) then gap = math.min(gap, -card.points[1][5] - card:GetHeight() / 2 - bottom) end
+        end
+        return gap
+    end
+    PlayRound({ a }, 1500, ThirtyOneTurn, function()
+        local state = a.ns.match.Current().state
+        Check(CrownOnDealer(a, board, state), "the crown isn't on the 31 dealer")
+        if state.phase == "deal" and state.last and not showdown then
+            for pos = 1, 3 do
+                local shown = board.seats[pos].plate.cards
+                for k = 2, 3 do
+                    if a:Visible(shown[k]) then
+                        showdown = true
+                        local gap = shown[k].points[1][4] - shown[k - 1].points[1][4]
+                        Check(gap >= shown[k]:GetWidth(), "shown cards overlap: " .. gap)
+                    end
+                end
+            end
+        end
+        if state.phase == "turn" and state.turn == 1 and a:Visible(board.knock) then
+            if state.turns < 4 then early = early or board.knock:IsEnabled() else late = true end
+        end
+        if state.phase == "discard" and state.turn == 1 then
+            Check(not a:Visible(board.knock), "Knock showed while throwing a card")
+            for _, card in ipairs(board.mine) do
+                if a:Visible(card) and card.live then card.scripts.OnEnter(card) end
+            end
+            Check(Clearance() >= 8, "a raised card comes within " .. Clearance() .. " of your nameplate")
+            for _, card in ipairs(board.mine) do
+                if a:Visible(card) then card.scripts.OnLeave(card) end
+            end
+            local steps = O.Steps(state)
+            local last = steps[#steps]
+            if last.kind == "u" then
+                for _, card in ipairs(board.mine) do
+                    if card.code == last.card then
+                        Check(not card.live, "the card just taken from the pile can be thrown back")
+                        took = true
+                    end
+                end
+            end
+        end
+        return state.hand >= 4 and state.phase == "turn"
+    end)
+    local state = a.ns.match.Current().state
+    Check(state.hand >= 4 or state.result, "the game stalled in round " .. state.hand .. ", phase " .. state.phase)
+    Check(not early, "Knock was live before everyone had a turn")
+    Check(late, "Knock never came up")
+    Check(took, "never took from the pile")
+    Check(showdown, "never saw a hand shown")
+    local chips = state.pot
+    for seat = 1, 4 do chips = chips + state.chips[seat] end
+    Check(chips == 12, "chips went missing: " .. chips)
+    local shown = 0
+    for _, chip in ipairs(board.pot) do
+        if a:Visible(chip) then shown = shown + 1 end
+    end
+    Check(shown == state.pot, "the pot shows " .. shown .. " chips, not " .. state.pot)
+end)
+
+Test("31 guild table: a card drawn from the deck goes only to whoever drew it, and rounds agree everywhere", function()
+    math.randomseed(31)
+    local clients, w = CardTable("thirtyone", { "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" }, "Pell Quickfoot")
+    local a, b, c = clients[1], clients[2], clients[3]
+    local O = a.ns.games.thirtyone
+    local state = a.ns.match.Current().state
+    Check(not state.jester[4] and state.out[4], "an empty seat was played without Fill empty seats")
+    local drew
+    PlayRound(clients, 300, ThirtyOneTurn, function()
+        local now = a.ns.match.Current().state
+        if now.phase == "discard" and now.turn == 2 and not drew then
+            local steps = O.Steps(now)
+            if steps[#steps].kind == "k" then drew = O.Deal(now, 2):sub(-2) end
+        end
+        return drew ~= nil and b.ns.games.thirtyone.Held(b.ns.match.Current().state, 2)
+    end)
+    Check(drew, "Ithras never drew from the deck")
+    local mine = b.ns.match.Current().state
+    local hand = b.ns.games.thirtyone.Hand(mine, 2)
+    local found = false
+    for _, card in ipairs(hand) do found = found or card == drew end
+    Check(found, "the card Ithras drew never reached him")
+    Check(c.ns.games.thirtyone.Hole(c.ns.match.Current().state, 2) == nil, "Cara can see Ithras's cards")
+    Check(next(w.ns.charDB.thirtyoneHole or {}) == nil, "the watcher was sent cards")
+    for _, message in ipairs(a.sent) do
+        if message.text:match("^%d+:HOLE") then
+            Check(message.chatType == "WHISPER" and message.target ~= "Pell Quickfoot", "cards went somewhere public")
+        end
+    end
+    PlayRound(clients, 1500, ThirtyOneTurn, function() return a.ns.match.Current().state.hand >= 3 end)
+    Run(8)
+    state = a.ns.match.Current().state
+    Check(state.hand >= 3 or state.result, "the game stalled in round " .. state.hand)
+    for seat = 1, 4 do Check(not state.cheat[seat], "an honest hand looked like a cheat") end
+    for _, client in ipairs({ b, c, w }) do
+        Check(Saved(client) == Saved(a), client.name .. " sees a different game")
+    end
+end)
+
+Test("31 guild table: whole rounds with 15% of messages lost still agree everywhere", function()
+    math.randomseed(97)
+    Reset()
+    local clients = CardTable("thirtyone", { "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" })
+    local a = clients[1]
+    world.drop = function() return math.random() < 0.15 end
+    PlayRound(clients, 2500, ThirtyOneTurn, function()
+        local match = a.ns.match.Current()
+        return match.result or match.state.hand >= 4
+    end)
+    world.drop = nil
+    Run(20)
+    local match = a.ns.match.Current()
+    Check(match.result or match.state.hand >= 4, "stalled at round " .. match.state.hand .. ", phase " .. match.state.phase)
+    for i = 2, 3 do
+        Check(Saved(clients[i]) == Saved(a), clients[i].name .. " ended with a different game")
+    end
+end)
+
+-- Takes this client's billiards shot through its own board: ball in hand goes
+-- straight behind the best shot it can see, else anywhere it may.
+local function PoolTurn(client)
+    local board, match = GameBoard(client, "billiards"), client.ns.match.Current()
+    if not board or not match or match.result or board.play then return false end
+    local P, physics = client.ns.games.billiards, client.ns.poolphysics
+    local state, mine = match.state, client.ns.match.MySeat()
+    if not mine or P.Turn(state) ~= mine then return false end
+    if state.phase == "choose" then
+        if board.take:IsShown() then board.take:Click() return true end
+        return false
+    end
+    if state.inHand then
+        if state.phase == "break" then
+            board:Place(physics.HEAD[1] - 10, physics.HEAD[2] + math.random(-30, 30))
+        else
+            local placed = false
+            for x = 60, state.inKitchen and physics.HEAD[1] or 640, 23 do
+                for y = 40, 310, 27 do
+                    if not placed and board:Place(x, y) then placed = true end
+                end
+            end
+        end
+        if not board.placed then return false end
+    end
+    local cue = board:CuePosition()
+    if state.phase == "break" then
+        board:AimAt(physics.FOOT[1], physics.FOOT[2])
+        board:Fire(0.95)
+        return true
+    end
+    local balls = P.Copy(state.balls)
+    balls[0] = nil
+    local options = P.Options(state, mine, balls, cue[1], cue[2])
+    if options[1] then
+        board:AimAt(options[1].gx, options[1].gy)
+    else
+        local n = P.Targets(state, mine)[1]
+        board:AimAt(state.balls[n].x, state.balls[n].y)
+    end
+    if board:NeedsCall() then board:CallPocket(options[1] and options[1].pocket or math.random(6)) end
+    board:Fire(0.4 + math.random() * 0.4)
+    return true
+end
+
+-- What the plates and the 9-ball row show: whose turn, what they're on, which balls are left.
+local function PlatesShown(board)
+    local out = {}
+    for seat, plate in ipairs(board.plates) do
+        out[#out + 1] = seat .. (plate.turn:IsShown() and "*" or "") .. tostring(plate.detail.text)
+    end
+    for n, mini in ipairs(board.row) do out[#out + 1] = n .. ":" .. tostring(mini.empty:IsShown()) end
+    for _, plate in ipairs(board.plates) do
+        for _, mini in ipairs(plate.minis) do
+            out[#out + 1] = tostring(mini:IsShown() and mini.n) .. ":" .. tostring(mini.empty:IsShown())
+        end
+    end
+    return table.concat(out, "|")
+end
+
+local function PoolTable(names, watcher, mode, rules)
+    local clients = {}
+    for i, name in ipairs(names) do clients[i] = Client(name) end
+    local w = watcher and Client(watcher)
+    for _, client in ipairs(clients) do client:Login() end
+    if w then w:Login() end
+    Run(10)
+    local host = clients[1]
+    host.ns.tables.Create("billiards", true, true, mode, rules)
+    Run(3)
+    local tid = host.ns.tables.Mine().id
+    Check(clients[2].ns.tables.Sit(tid, 0), clients[2].name .. " couldn't sit")
+    Run(3)
+    if w then
+        w.ns.tables.Watch(tid)
+        Run(3)
+    end
+    Check(host.ns.tables.Start(), "the table wouldn't start")
+    Run(4)
+    return clients, w, tid
+end
+
+Test("voices at a guild table: hello on sitting down, none after a /reload, one yawn on a slow turn, bye on leaving", function()
+    local a, b = Client("Mali Gnosis"), Client("Ithras Grimvalor")
+    a.race, a.sex, b.race, b.sex = 1, 2, 8, 3
+    a:Login()
+    b:Login()
+    Run(10)
+    local kits = VoiceKits(a)
+    local function Heard(client)
+        local list = {}
+        for _, entry in ipairs(client.voiceLog or {}) do
+            local kit = kits[entry.id]
+            if kit then list[#list + 1] = kit[1] .. kit[2] .. "/" .. kit[3] end
+        end
+        return table.concat(list, ",")
+    end
+    a.voiceLog, b.voiceLog = {}, {}
+    a.ns.tables.Create("billiards", true, true)
+    Run(3)
+    Check(Heard(a) == "", "creating a table said something: " .. Heard(a))
+    local tid = a.ns.tables.Mine().id
+    Check(b.ns.tables.Sit(tid, 0), "Ithras couldn't sit")
+    Run(5)
+    Check(Heard(a) == "hello8/1", "the host didn't hear the newcomer's hello in her voice: " .. Heard(a))
+    Check(Heard(b) == "hello8/1", "the newcomer didn't hear her own hello: " .. Heard(b))
+    local b2 = Client("Ithras Grimvalor")
+    b2.race, b2.sex = 8, 3
+    a.voiceLog = {}
+    b2:Login()
+    Run(12)
+    Check(a.ns.tables.SeatOf(a.ns.tables.Mine(), "Ithras Grimvalor"), "the seat went on the reload")
+    Check(Heard(a) == "" and Heard(b2) == "", "a /reload was greeted: " .. Heard(a) .. " / " .. Heard(b2))
+    Check(a.ns.tables.Start(), "the table wouldn't start")
+    Run(4)
+    a.voiceLog, b2.voiceLog = {}, {}
+    local P = a.ns.games.billiards
+    local turn = P.Turn(a.ns.match.Current().state)
+    local waiting = turn == 1 and "8/1" or "1/0"
+    Run(45)
+    Check(Heard(a) == "", "a yawn before the clock got to ten seconds: " .. Heard(a))
+    Run(8)
+    Check(Heard(a) == "yawn" .. waiting and Heard(b2) == "yawn" .. waiting,
+        "the slow turn didn't get one yawn from the waiting player: " .. Heard(a) .. " / " .. Heard(b2))
+    local slow = turn == 1 and a or b2
+    Check(PoolTurn(slow), "the slow player couldn't shoot")
+    Run(56)
+    local _, yawns = Heard(a):gsub("yawn", "")
+    Check(yawns == 1, "a second yawn came within a minute of the first: " .. Heard(a))
+    a.voiceLog = {}
+    b2.ns.tables.Leave()
+    Run(5)
+    Check(Heard(a):find("bye8/1"), "the host didn't hear her bye: " .. Heard(a))
+end)
+
+local function PlayPool(clients, limit, done, lines)
+    for _ = 1, limit do
+        if done() then return end
+        for _, client in ipairs(clients) do
+            PoolTurn(client)
+            local board = lines and GameBoard(client, "billiards")
+            if board then
+                for _, line in ipairs(board.history) do lines[line] = true end
+            end
+        end
+        Run(0.5)
+    end
+end
+
+Test("billiards practice: a race plays out through the board, Jester waits for each shot to stop rolling, and shots are heard", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(23)
+    a.ns.tables.CreatePractice("billiards", "easy", "nine", { race = "1" }, 1)
+    Run(1)
+    local P = a.ns.games.billiards
+    local board = GameBoard(a, "billiards")
+    Check(board and a:Visible(board), "no billiards board")
+    Check(board.title.text:find("9%-Ball") and board.title.text:find("Race to 1"), "the title doesn't say the game: "
+        .. tostring(board.title.text))
+    local early, shots, seen, lines = false, 0, nil, {}
+    for _ = 1, 1200 do
+        local match = a.ns.match.Current()
+        if match.result then break end
+        local action = match.state.action
+        if action and action ~= seen then
+            seen = action
+            if action.kind == "shot" and action.seat == 1 then
+                local rolls = #action.frames * 4 / 240
+                local shotAt = a.env.GetTime()
+                for _ = 1, 400 do
+                    Run(0.05)
+                    local now = a.ns.match.Current()
+                    if now.result or (now.state.action ~= action and now.state.action and now.state.action.seat == 2) then
+                        if not now.result and a.env.GetTime() - shotAt < rolls then early = true end
+                        break
+                    end
+                    if now.state.action ~= action then break end
+                end
+            end
+        end
+        local before = PlatesShown(board)
+        if PoolTurn(a) then
+            shots = shots + 1
+            Run(0.05)
+            if board.play then
+                Check(PlatesShown(board) == before, "the plates told the shot's result before the balls stopped")
+            end
+        end
+        for _, line in ipairs(board.history) do lines[line] = true end
+        Run(0.25)
+    end
+    for line in pairs(lines) do
+        Check(not line:find("You|r has") and not line:find("Jester|r have"), "the log says: " .. line)
+    end
+    local match = a.ns.match.Current()
+    Check(match.result, "the race never finished")
+    Check(shots >= 2, "Mali barely played")
+    Check(not early, "Jester shot while the last shot was still rolling")
+    local heard = {}
+    for _, sound in ipairs(a.soundFiles or {}) do
+        local name = sound.path:match("sounds\\pool\\(.-)%.ogg$")
+        if name then heard[name:match("^%a+")] = true end
+        Check(sound.channel == "SFX", "a table sound played outside the effects channel")
+    end
+    Check(heard.cue and heard.click and heard.pocket, "missing table sounds")
+end)
+
+Test("billiards practice: ball in hand behind the line, spin from the dial, and the next-ball glow", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(4)
+    a.ns.tables.CreatePractice("billiards", "normal", "eight", nil, 1)
+    Run(1)
+    local P, physics = a.ns.games.billiards, a.ns.poolphysics
+    local board = GameBoard(a, "billiards")
+    local state = a.ns.match.Current().state
+    Check(state.turn == 1 and state.phase == "break", "Mali doesn't break first")
+    Check(a:Visible(board.plates[1].crown) and not a:Visible(board.plates[2].crown), "the crown doesn't mark the breaker")
+    Check(not board:Place(physics.HEAD[1] + 30, physics.HEAD[2]), "the cue ball went past the head string on the break")
+    Check(board:Place(physics.HEAD[1] - 30, physics.HEAD[2]), "the cue ball couldn't go behind the line")
+    Check(a:Visible(board.balls[0]), "the placed cue ball isn't drawn")
+    board.spin = { 0.5, -0.4 }
+    board:AimAt(physics.FOOT[1], physics.FOOT[2])
+    board:PaintAim()
+    Check(board.power.label.text == "Hold and pull back to shoot", "no hint how to shoot before the first shot")
+    local shot = P.ParseShot(board:ShotFor(0.9))
+    Check(shot.side == 50 and shot.follow == -40, "the dial's spin didn't reach the shot")
+    Check(shot.cx == (physics.HEAD[1] - 30) * physics.GRID and shot.power == 900, "the shot lost its placement or power")
+    board.spin = { 0.45, -0.675 }
+    board:PaintSpin()
+    Check(board.dial.kind.text == "Draw 1½ tips" and board.dial.across.text == "Right 1 tip",
+        "the spin isn't told in tips: " .. tostring(board.dial.kind.text) .. " / " .. tostring(board.dial.across.text))
+    board.spin = { -0.3, 0.9 }
+    board:PaintSpin()
+    Check(board.dial.kind.text == "Top 2 tips" and board.dial.across.text == "Left ¾ tip", "the edge isn't 2 tips, or a quarter got lost")
+    board.dial.scripts.OnMouseUp(board.dial, "RightButton")
+    Check(board.spin[1] == 0 and board.spin[2] == 0 and board.dial.kind.text == "Center" and board.dial.across.text == "",
+        "right-click didn't reset the spin")
+    board.spin = { 0.5, -0.4 }
+    board:PaintSpin()
+    board:Release(0.01)
+    Check(a.ns.match.Current().state.phase == "break", "a feather of a pull still shot")
+    board:Fire(0.95)
+    Run(0.1)
+    Check(board.play, "the break doesn't play out")
+    Check(board.spin[1] == 0 and board.spin[2] == 0 and board.dial.kind.text == "Center", "the spin stayed on after the shot")
+    board:PaintAim()
+    Check(board.power.label.text == "Power", "the shooting hint stayed after the first shot")
+    Check(not board:Mine(), "you could aim while the balls were rolling")
+    Check(#board.history == 0, "the log told the break's result before the balls stopped")
+    for _ = 1, 80 do
+        if not board.play then break end
+        Run(0.1)
+    end
+    Check(board.history[1] and board.history[1]:find("broke"), "the log missed the break: " .. table.concat(board.history, " / "))
+    for _ = 1, 200 do
+        Run(0.25)
+        local now = a.ns.match.Current().state
+        if not board.play and now.turn == 1 and now.phase == "play" then break end
+        if now.turn ~= 1 then
+            for _ = 1, 100 do
+                Run(0.25)
+                if a.ns.match.Current().state.turn == 1 and not board.play then break end
+            end
+            break
+        end
+    end
+    state = a.ns.match.Current().state
+    Check(state.turn == 1 and not state.result, "never got a turn after the break")
+    Check(a:Visible(board.next), "no next-ball button on your turn")
+    board.next:Click()
+    Run(0.5)
+    local targets = {}
+    for _, n in ipairs(P.Targets(state, 1)) do targets[n] = true end
+    for n, ball in pairs(board.balls) do
+        if ball:IsShown() then
+            Check((ball.glow:IsShown() and true or false) == (targets[n] or false),
+                "ball " .. n .. (targets[n] and " should glow" or " shouldn't glow"))
+        end
+    end
+    Run(2)
+    for _, ball in pairs(board.balls) do Check(not ball.glow:IsShown(), "the glow didn't fade") end
+end)
+
+Test("billiards guild table: shots, fouls and racks agree everywhere, a watcher included", function()
+    math.randomseed(71)
+    local clients, w = PoolTable({ "Mali Gnosis", "Ithras Grimvalor" }, "Pell Quickfoot", "nine", { race = "3", push = true })
+    local a, b = clients[1], clients[2]
+    local state = a.ns.match.Current().state
+    Check(state.mode == "nine" and state.race == 3 and state.push, "the table rules didn't reach the game")
+    local lines = {}
+    PlayPool(clients, 2400, function()
+        local match = a.ns.match.Current()
+        return match.result or match.state.rack >= 3
+    end, lines)
+    Run(10)
+    local have = false
+    for line in pairs(lines) do
+        Check(not line:find("You|r has") and not line:find("Ithras|r have") and not line:find("Mali|r have"),
+            "the log says: " .. line)
+        have = have or line:find("You|r have ball in hand") ~= nil
+    end
+    Check(have, "nobody's log ever said you have ball in hand")
+    local match = a.ns.match.Current()
+    Check(match.result or match.state.rack >= 3, "stalled in rack " .. match.state.rack)
+    Check(Saved(b) == Saved(a), "Ithras sees a different game")
+    Check(Saved(w) == Saved(a), "the watcher sees a different game")
+    Check(GameBoard(w, "billiards") and not GameBoard(w, "billiards"):Mine(), "the watcher could shoot")
+end)
+
+Test("billiards guild table: whole racks with 15% of messages lost still agree everywhere", function()
+    math.randomseed(29)
+    Reset()
+    local clients = PoolTable({ "Mali Gnosis", "Ithras Grimvalor" }, nil, "eight", { race = "3" })
+    local a = clients[1]
+    world.drop = function() return math.random() < 0.15 end
+    PlayPool(clients, 3000, function()
+        local match = a.ns.match.Current()
+        return match.result or match.state.rack >= 3
+    end)
+    world.drop = nil
+    Run(20)
+    local match = a.ns.match.Current()
+    Check(match.result or match.state.rack >= 3, "stalled in rack " .. match.state.rack)
+    Check(Saved(clients[2]) == Saved(a), "the table split")
+end)
+
+Test("billiards: sounds, voices, floats, the result and Rematch all wait for each shot to play out", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(23)
+    a.ns.tables.CreatePractice("billiards", "easy", "nine", { race = "1" }, 1)
+    Run(1)
+    local P = a.ns.games.billiards
+    local board = GameBoard(a, "billiards")
+    local window = a.env.MaliGuildGamesGamebilliards
+    local heard = {}
+    local gameSound = a.ns.GameSound
+    a.ns.GameSound = function(moment, ...)
+        heard[#heard + 1] = { kind = "sound", what = moment, busy = board:Busy() }
+        return gameSound(moment, ...)
+    end
+    local say = board.speaker.Say
+    board.speaker.Say = function(speaker, t, seat, emote, ...)
+        heard[#heard + 1] = { kind = "voice", what = emote, busy = board:Busy(), cueGone = not board.balls[0]:IsShown() }
+        return say(speaker, t, seat, emote, ...)
+    end
+    local add = board.floatKit.Add
+    board.floatKit.Add = function(kit, ...)
+        heard[#heard + 1] = { kind = "float", busy = board:Busy() }
+        return add(kit, ...)
+    end
+    local early, flashed, ringOff = false, false, nil
+    for _ = 1, 6000 do
+        local match = a.ns.match.Current()
+        if match.result and not board:Busy() then break end
+        if match.result and (window.rematch:IsShown() or board:Busy() and window.status.text:find("wins")) then early = true end
+        if not board:Busy() and not match.result then
+            local lowest = P.Lowest(match.state)
+            for n, mini in ipairs(board.row) do
+                if mini.ring:IsShown() ~= (n == lowest) then ringOff = n end
+            end
+        end
+        for _, mini in ipairs(board.minis) do
+            if mini.flashAt and mini.flash:IsShown() then flashed = true end
+        end
+        PoolTurn(a)
+        Run(0.05)
+    end
+    Run(1)
+    local match = a.ns.match.Current()
+    Check(match.result, "the race never finished")
+    Check(not early, "the result or Rematch showed while the last shot was still rolling")
+    Check(window.rematch:IsShown(), "no Rematch once the balls stopped")
+    Check(not ringOff, "the gold ring wasn't on the lowest ball (" .. tostring(ringOff) .. ")")
+    Check(flashed, "no ball flashed in the row as it dropped")
+    local ended, cheered = false, false
+    for _, entry in ipairs(heard) do
+        Check(not (entry.kind == "sound" and (entry.what == "move" or entry.what == "drop")), "a move click played over the cue")
+        if entry.kind == "sound" and (entry.what == "win" or entry.what == "lose") then
+            ended = true
+            Check(not entry.busy, "the " .. entry.what .. " sound played while the balls rolled")
+        end
+        if entry.kind == "voice" then
+            if entry.what == "thank" then cheered = true end
+            Check(not entry.busy or ((entry.what == "sigh" or entry.what == "laugh" or entry.what == "rasp") and entry.cueGone),
+                "the " .. entry.what .. " voice played before its moment")
+        end
+        if entry.kind == "float" then Check(not entry.busy, "floating text showed while the balls rolled") end
+    end
+    Check(ended and cheered, "the race ended without its sound or the winner's thanks")
+end)
+
+Test("billiards: the 8 is called by clicking a pocket, before the shot or after letting go; nothing lights up by itself; Aim only hides the after-contact lines", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("billiards", "normal", "eight", { race = "1" }, 1)
+    Run(1)
+    local P, physics, kit = a.ns.games.billiards, a.ns.poolphysics, a.ns.tablekit
+    local board = GameBoard(a, "billiards")
+    local state = a.ns.match.Current().state
+    state.phase, state.turn, state.open, state.inHand, state.inKitchen = "play", 1, false, false, false
+    state.groups = { "solid", "stripe" }
+    for n = 1, 7 do state.balls[n] = { x = 0, y = 0, down = 1 } end
+    state.balls[0] = { x = 600, y = 100 }
+    state.balls[8] = { x = 650, y = 50 }
+    for n = 9, 15 do state.balls[n] = { x = 60 + n * 24, y = 320 } end
+    state.action = nil
+    a.ns.RefreshGame()
+    Check(board:NeedsCall(), "the 8 doesn't need a call")
+    Check(P.Status(state, 1):find("click a pocket"), "the status doesn't say to call the 8")
+    board:AimAt(650, 50)
+    board:PaintAim()
+    local function Gold()
+        local count = 0
+        for _, dot in ipairs(board.dots) do
+            if dot:IsShown() and dot.vertex and dot.vertex[1] == kit.GOLD[1] and dot.vertex[2] == kit.GOLD[2] then count = count + 1 end
+        end
+        return count
+    end
+    Check(Gold() > 0, "full guide lines don't show where the 8 goes")
+    state.guides = "aim"
+    board:PaintAim()
+    Check(Gold() == 0 and board.ghost:IsShown(), "Aim only still shows where the 8 goes, or lost the ghost ball")
+    state.guides = "full"
+    Check(not board.pocketGlow:IsShown(), "a pocket lit up before any was called")
+    -- Calling first: point at a pocket on the rail, click it; the aim stays put.
+    local aim = { board.aim[1], board.aim[2] }
+    local pocket = physics.POCKETS[3]
+    local function Point(x, y) a.cursorX, a.cursorY = board.fieldX + x, 800 - (board.fieldY + y) end
+    Point(pocket[1], pocket[2])
+    board.mouseOver = true
+    Run(0.1)
+    Check(board.aim[1] == aim[1] and board.aim[2] == aim[2], "pointing at a pocket moved the aim")
+    Check(board.hoverPocket == 3 and board.pocketGlow:IsShown() and board.pocketGlow:GetAlpha() < 1, "the pocket under the mouse isn't marked")
+    board.input.scripts.OnMouseDown(board.input, "LeftButton")
+    board.input.scripts.OnMouseUp(board.input, "LeftButton")
+    Check(board.callPocket == 3 and board.pocketGlow:GetAlpha() == 1, "clicking the pocket didn't call it")
+    Check(not a.ns.match.Current().state.action, "calling a pocket took the shot")
+    Point(450, 200)
+    Run(0.1)
+    Check(board.callPocket == 3, "the call didn't stay while aiming")
+    board.mouseOver = false
+    board:AimAt(650, 50)
+    local shot = P.ParseShot(board:ShotFor(0.6))
+    Check(shot.call and shot.call[1] == 8 and shot.call[2] == 3, "the shot didn't carry the call")
+    board.input.scripts.OnMouseUp(board.input, "RightButton")
+    Check(not board.callPocket, "right-click didn't take the call back")
+    -- Calling after: let go without a call and the shot waits, locked, for a pocket.
+    board:Release(0.6)
+    Check(board.waiting and not a.ns.match.Current().state.action, "the 8 went without a call")
+    Check(board.power.label.text:find("Call your pocket"), "no prompt to call a pocket")
+    local marks = 0
+    for _, mark in ipairs(board.pocketMarks) do if mark:IsShown() then marks = marks + 1 end end
+    Check(marks == 6 and board.cue:IsShown(), "the pockets don't glow, or the cue went away, while the shot waits")
+    Check(board.power.value.text == "60%", "the cue didn't stay drawn back while the shot waits: " .. tostring(board.power.value.text))
+    aim = { board.aim[1], board.aim[2] }
+    board.mouseOver = true
+    Point(300, 250)
+    Run(0.1)
+    Check(board.aim[1] == aim[1] and board.aim[2] == aim[2], "the aim moved while the shot waited")
+    board.input.scripts.OnKeyDown(board.input, "ESCAPE")
+    Check(not board.waiting and not a.ns.match.Current().state.action, "Esc didn't back out of the waiting shot")
+    board.mouseOver = false
+    board:AimAt(650, 50)
+    board:Release(0.6)
+    Check(board.waiting, "the second try didn't wait for a call")
+    board.mouseOver = true
+    Point(pocket[1] - 12, pocket[2] + 12)
+    Run(0.1)
+    Check(board.hoverPocket == 3 and board.pocketGlow:GetAlpha() > 0.5, "the pocket isn't lit under the mouse while waiting")
+    local heard = {}
+    local gameSound = a.ns.GameSound
+    a.ns.GameSound = function(moment, ...)
+        heard[#heard + 1] = { what = moment, busy = board:Busy() }
+        return gameSound(moment, ...)
+    end
+    local window = a.env.MaliGuildGamesGamebilliards
+    board.input.scripts.OnMouseDown(board.input, "LeftButton")
+    board.input.scripts.OnMouseUp(board.input, "LeftButton")
+    board.mouseOver = false
+    Check(not board.waiting and a.ns.match.Current().state.action, "clicking the pocket didn't send the waiting shot")
+    local match = a.ns.match.Current()
+    Check(match.state.action.shot.call[2] == 3, "the move lost its call")
+    Check(match.result and match.result.winner == 1, "the called 8 didn't win the race")
+    Check(board:Busy() and not window.rematch:IsShown(), "Rematch showed before the 8 dropped")
+    for _ = 1, 100 do
+        if not board:Busy() then break end
+        Run(0.05)
+    end
+    Run(1)
+    Check(window.rematch:IsShown(), "no Rematch once the 8 dropped")
+    local won = false
+    for _, entry in ipairs(heard) do
+        if entry.what == "win" then
+            won = true
+            Check(not entry.busy, "the win sound played before the 8 dropped")
+        end
+    end
+    Check(won, "no win sound")
+end)
+
+local function PoolPractice(mode, rules, level)
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("billiards", level or "normal", mode, rules, 1)
+    Run(1)
+    return a, GameBoard(a, "billiards")
+end
+
+Test("billiards: holding Shift turns the aim a tenth as far, and letting go keeps it where it is", function()
+    local a, board = PoolPractice("nine")
+    local physics = a.ns.poolphysics
+    local cx, cy = physics.HEAD[1] - 30, physics.HEAD[2]
+    Check(board:Place(cx, cy), "couldn't place the cue ball")
+    local function Toward(degrees)
+        local r = math.rad(degrees)
+        a.cursorX, a.cursorY = board.fieldX + cx + 200 * math.cos(r), 800 - (board.fieldY + cy + 200 * math.sin(r))
+        Run(0.05)
+    end
+    local function Aim()
+        return math.deg((math.atan2 or math.atan)(board.aim[2], board.aim[1]))
+    end
+    board.mouseOver = true
+    Toward(0)
+    Check(math.abs(Aim()) < 0.01, "the aim doesn't follow the mouse")
+    a.shift = true
+    Toward(10)
+    Check(math.abs(Aim() - 1) < 0.05, "Shift didn't slow the aim to a tenth: " .. Aim())
+    a.shift = false
+    Run(0.1)
+    Check(math.abs(Aim() - 1) < 0.05, "letting go of Shift snapped the aim back: " .. Aim())
+    Toward(20)
+    Check(math.abs(Aim() - 11) < 0.05, "normal aiming didn't carry on from the fine aim: " .. Aim())
+    board.input.scripts.OnMouseDown(board.input, "LeftButton")
+    a.shift = true
+    Toward(40)
+    Check(math.abs(Aim() - 11) < 0.05, "the aim moved during the pull-back")
+    a.shift = false
+    board.input.scripts.OnMouseUp(board.input, "RightButton")
+    board.mouseOver = false
+    board:AimAt(physics.FOOT[1], physics.FOOT[2])
+    board:Fire(0.95)
+    Check(not board.aimOffset, "the fine-aim offset outlived the shot")
+end)
+
+Test("billiards: Replay plays the last shot again from where it started, then puts the table back", function()
+    local a, board = PoolPractice("nine")
+    local physics = a.ns.poolphysics
+    Check(not a:Visible(board.replay), "Replay showed before any shot")
+    board:Place(physics.HEAD[1] - 30, physics.HEAD[2])
+    board:AimAt(physics.FOOT[1], physics.FOOT[2])
+    board:Fire(0.95)
+    Check(board.play and board.play.start == nil, "the shot's clock started before its first frame was drawn")
+    Run(0.01)
+    Check(board.play and board.play.start, "the shot's clock never started")
+    for _ = 1, 200 do
+        if not board:Busy() then break end
+        Run(0.05)
+    end
+    local state = a.ns.match.Current().state
+    if state.turn ~= 1 then
+        for _ = 1, 300 do
+            Run(0.1)
+            if a.ns.match.Current().state.turn == 1 and not board:Busy() then break end
+        end
+    end
+    state = a.ns.match.Current().state
+    Check(a:Visible(board.replay), "no Replay after a shot")
+    local shot = board.lastShot
+    local log, floats = #board.history, 0
+    local add = board.floatKit.Add
+    board.floatKit.Add = function(kit, ...) floats = floats + 1 return add(kit, ...) end
+    board.replay:Click()
+    Check(board:Busy() and board.play.replay and not board:Mine() and not a:Visible(board.replay), "Replay didn't take over the table")
+    Run(0.02)
+    local cue = shot.before[0]
+    if cue and not cue.down then
+        Check(math.abs(board.balls[0].x - cue.x) < 30, "the replay didn't start from where the shot did")
+    end
+    for _ = 1, 200 do
+        if not board:Busy() then break end
+        Run(0.05)
+    end
+    Check(not board:Busy() and #board.history == log and floats == 0, "the replay added to the log or the floats")
+    for n, ball in pairs(board.balls) do
+        local b = state.balls[n]
+        if b and not b.down then
+            Check(ball:IsShown() and math.abs(ball.x - b.x) < 0.01 and math.abs(ball.y - b.y) < 0.01, "ball " .. n .. " didn't go back")
+        end
+    end
+    Check(a:Visible(board.replay), "Replay went away after replaying")
+    board.floatKit.Add = add
+end)
+
+Test("billiards: bank, combo and kick shots get a shout, fouls don't, and a break and run gets its own", function()
+    local a, board = PoolPractice("nine")
+    local state = a.ns.match.Current().state
+    local shouts, headlines = {}, {}
+    local add = board.floatKit.Add
+    board.floatKit.Add = function(kit, key, text, color, big, x, y, ...)
+        if key == "headline-name" then
+            headlines[#headlines + 1] = { name = text, x = x, y = y }
+        elseif key == "headline" then
+            local last = headlines[#headlines]
+            last.text, last.big, last.textY = text, big, y
+            shouts[#shouts + 1] = text
+        else
+            shouts[#shouts + 1] = text
+        end
+        return add(kit, key, text, color, big, x, y, ...)
+    end
+    local function Shot(seat, events, verdict, extra)
+        local action = { kind = "shot", seat = seat, before = {}, frames = { { t = 0 }, { t = 4 } },
+            shot = { power = 500 }, events = events, verdict = verdict or { keep = true } }
+        for k, v in pairs(extra or {}) do action[k] = v end
+        events.pockets, events.hits, events.cushions = events.pockets or {}, events.hits or {}, events.cushions or {}
+        shouts, headlines = {}, {}
+        state.action = action
+        board:Update(state, 1, true, nil)
+        for _ = 1, 20 do
+            if not board:Busy() then break end
+            Run(0.05)
+        end
+        return table.concat(shouts, ",")
+    end
+    local bank = { first = 3, hits = { { 10, 0, 3, 500 } }, cushions = { { 40, 3, 300, 3 } }, pockets = { { 80, 3, 2 } } }
+    Check(Shot(1, bank) == "Bank shot!", "no shout for a bank: " .. table.concat(shouts, ","))
+    local h = headlines[1]
+    Check(#headlines == 1 and h.text == "Bank shot!" and h.big == "huge" and h.x == 450 and h.y < h.textY
+        and h.y > 100 and h.textY < 100 + 422, "the shout wasn't a headline over the middle of the table under the name")
+    Check(h.name:find("Mali Gnosis") or h.name:find("You"), "the headline's name isn't the shooter: " .. tostring(h.name))
+    local straight = { first = 3, hits = { { 10, 0, 3, 500 } }, cushions = { { 90, 3, 300, 3 } }, pockets = { { 80, 3, 2 } } }
+    local kit = board.floatKit
+    Check(Shot(1, bank, { foul = "scratch" }) == "Scratch", "a foul wasn't the headline")
+    local showing = {}
+    for _, entry in ipairs(kit.list) do showing[#showing + 1] = entry.key end
+    Check(#kit.list == 2, "the last headline stayed under the new one: " .. table.concat(showing, ","))
+    Check(Shot(1, straight) == "", "a straight-in shot got a shout")
+    local combo = { first = 3, hits = { { 10, 0, 3, 500 }, { 30, 3, 5, 400 } }, pockets = { { 70, 5, 4 } } }
+    Check(Shot(1, combo) == "Combo!", "no shout for a combo")
+    local kick = { first = 3, cushions = { { 5, 0, 600, 5 } }, hits = { { 20, 0, 3, 400 } }, pockets = { { 60, 3, 1 } } }
+    Check(Shot(1, kick) == "Kick shot!", "no shout for a kick")
+    Check(not Shot(1, bank, { foul = "scratch" }):find("Bank"), "a foul got a shout")
+    Shot(1, { first = 1, hits = { { 10, 0, 1, 900 } } }, { keep = true }, { breakShot = true })
+    Shot(1, { first = 3, hits = { { 10, 0, 3, 500 } }, pockets = { { 60, 3, 2 } } })
+    local won = Shot(1, { first = 9, hits = { { 10, 0, 9, 500 } }, pockets = { { 60, 9, 2 } } }, { keep = true }, { rackWinner = 1 })
+    Check(won == "Break and run!", "a break and run wasn't the one headline: " .. won)
+    Shot(1, { first = 1, hits = { { 10, 0, 1, 900 } } }, { keep = true }, { breakShot = true })
+    Shot(2, { first = 3, hits = { { 10, 0, 3, 500 } } }, { keep = false })
+    won = Shot(1, { first = 9, hits = { { 10, 0, 9, 500 } }, pockets = { { 60, 9, 2 } } }, { keep = true }, { rackWinner = 1 })
+    Check(won == "Wins the rack!" and headlines[1].text == "Wins the rack!",
+        "a break and run counted after the other player shot: " .. won)
+    local both = Shot(1, { first = 3, hits = { { 10, 0, 3, 500 }, { 30, 3, 9, 400 } }, pockets = { { 70, 9, 4 } } },
+        { keep = true }, { rackWinner = 1 })
+    Check(#headlines == 1 and headlines[1].text == "Wins the rack!" and both:find("Combo!"),
+        "a combo that won the rack didn't keep the win over the table and the shout by the plate: " .. both)
+    local row9 = board.row[9]
+    Check(row9.flashAt, "the 9 didn't flash as it dropped")
+    row9.flashAt = nil
+    row9:Flash(0)
+    Check(board:Replay() and board.play.replay, "Replay didn't start")
+    for _ = 1, 20 do
+        if not board:Busy() then break end
+        Check(not row9.flashAt, "a replay flashed the balls again")
+        Run(0.05)
+    end
+    Check(not row9.flashAt, "a replay flashed the balls again")
+    board.floatKit.Add = add
+end)
+
+Test("8-ball: a call is for the pocket, so a combo into it counts; only your own balls get a shout", function()
+    local a = Client("Mali Gnosis")
+    local P = a.ns.games.billiards
+    local function Table(callAll)
+        local state = P.New(2, 1, 5, nil, "eight", { callAll = callAll })
+        state.phase, state.inHand, state.open, state.groups = "play", false, false, { "solid", "stripe" }
+        return state
+    end
+    -- The cue hits the 3, the 3 drives the 5 into pocket 4.
+    local combo = { first = 3, rails = {}, hits = { { 10, 0, 3, 500 }, { 30, 3, 5, 400 } }, cushions = {},
+        pockets = { { 70, 5, 4 } } }
+    local state = Table(true)
+    Check(P.Judge(state, 1, { call = { 3, 4 } }, combo).keep, "a combo into the called pocket didn't count")
+    Check(not P.Judge(state, 1, { call = { 3, 2 } }, combo).keep, "a ball in a pocket that wasn't called counted")
+    local theirs = { first = 3, rails = {}, hits = { { 10, 0, 3, 500 }, { 30, 3, 12, 400 } }, cushions = {},
+        pockets = { { 70, 12, 4 } } }
+    Check(not P.Judge(state, 1, { call = { 3, 4 } }, theirs).keep, "the other player's ball in the called pocket counted")
+    for n = 1, 7 do state.balls[n].down = 1 end
+    local eight = { first = 8, rails = {}, hits = { { 10, 0, 8, 500 } }, cushions = {}, pockets = { { 70, 8, 4 } } }
+    Check(P.Judge(state, 1, { call = { 8, 4 } }, eight).wins == 1, "the called 8 didn't win")
+    Check(P.Judge(state, 1, { call = { 8, 2 } }, eight).wins == 2, "the 8 in the wrong pocket didn't lose")
+    local function Shout(state, events, call, extra)
+        local action = { seat = 1, verdict = { keep = true }, shot = { call = call }, events = events }
+        for k, v in pairs(extra or {}) do action[k] = v end
+        return P.Shout(action, state)
+    end
+    Check(Shout(Table(false), combo) == "Combo!", "your combo onto your own ball got no shout")
+    local both = { first = 3, rails = {}, hits = { { 10, 0, 3, 500 }, { 30, 3, 12, 400 } }, cushions = {},
+        pockets = { { 50, 3, 1 }, { 70, 12, 4 } } }
+    Check(Shout(Table(false), both) == nil, "knocking in the other player's ball was called a combo")
+    Check(Shout(Table(true), combo, { 3, 2 }) == nil, "a combo into a pocket you didn't call got a shout")
+    Check(Shout(Table(true), combo, { 3, 4 }) == "Combo!", "a combo into the called pocket got no shout")
+    local open = Table(false)
+    open.open, open.groups = true, {}
+    Check(Shout(open, both) == "Combo!", "a combo on an open table got no shout")
+    Check(Shout(Table(false), { first = 3, rails = {}, hits = { { 10, 0, 3, 500 }, { 30, 3, 8, 400 } }, cushions = {},
+        pockets = { { 70, 8, 4 } } }, nil, { rackWinner = 1 }) == "Combo!", "a winning combo onto the 8 got no shout")
+end)
+
+Test("billiards: each house rule shows and is described only for its own type", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a:Slash("")
+    a:Button("New table"):Click()
+    local window = a.env.MaliGuildGamesNewTable
+    local function Pick(dropdown, label)
+        dropdown:Click()
+        for _, f in ipairs(a.frames) do
+            if f.kind == "Button" and type(f.text) == "table" and f.text.text == label and a:Visible(f) then
+                f:Click()
+                return
+            end
+        end
+        error("no menu row " .. label)
+    end
+    Pick(window.game, "Billiards")
+    window.houseTab:Click()
+    local kit = a.ns.tablekit
+    Check(window.houseTab.fillColor == kit.MALI and window.tableTab.fillColor == kit.PLAIN,
+        "the House rules tab isn't the lit one")
+    local panel = window.housePanels.billiards
+    local function Shown()
+        local list = {}
+        for _, row in ipairs(panel.rows) do
+            if a:Visible(row) then list[#list + 1] = row.rule.key end
+        end
+        return table.concat(list, ",")
+    end
+    Pick(window.mode, "8-Ball")
+    local eight, eightHeight = Shown(), window:GetHeight()
+    Check(eight == "race,kitchen,callAll,theirs,pub", "8-ball house rules: " .. eight)
+    local theirs, pub
+    for _, row in ipairs(panel.rows) do
+        if row.rule.key == "theirs" then theirs = row elseif row.rule.key == "pub" then pub = row end
+    end
+    Check(theirs:IsEnabled() and not theirs:GetChecked(), "the opponent's-ball rule should start off and open")
+    pub:SetChecked(true)
+    pub.scripts.OnClick(pub)
+    Check(theirs:GetChecked() and not theirs:IsEnabled() and theirs.label.alpha < 1,
+        "pub rules didn't tick and grey out the rule they cover")
+    pub:SetChecked(false)
+    pub.scripts.OnClick(pub)
+    Check(theirs:IsEnabled() and not theirs:GetChecked(), "unticking pub rules didn't free the other rule")
+    Pick(window.mode, "9-Ball")
+    Check(Shown() == "race,kitchen,threeFoul,push", "9-ball house rules: " .. Shown())
+    Check(window:GetHeight() < eightHeight, "the window didn't shrink for the shorter 9-ball rules")
+    local last, lastHeight
+    for _, row in ipairs(panel.rows) do
+        if a:Visible(row) then
+            local y = row.line.points[1][3]
+            Check(y == (last and last - lastHeight or 0), "the 9-ball rules overlap or leave a gap")
+            last, lastHeight = y, row.line:GetHeight()
+        end
+    end
+    Check(window.house:GetHeight() >= -last + lastHeight, "the house rules run past their pane")
+    Pick(window.mode, "8-Ball")
+    Check(pub.line:GetHeight() > theirs.line:GetHeight(), "the pub rule's long description got no more room")
+    local paneTop = -window.house.points[1][3]
+    Check(paneTop + window.house:GetHeight() <= window:GetHeight() - 16 - 28 - 8,
+        "the last house rule's description runs into the Create button")
+    window.tableTab:Click()
+    Check(window.tableTab.fillColor == kit.MALI and window.houseTab.fillColor == kit.PLAIN,
+        "the Table tab isn't the lit one")
+    Check(-window.body.points[1][3] + window.body:GetHeight() <= window:GetHeight() - 16 - 28 - 8,
+        "the table options run into the Create button")
+    Check(a.ns.TableRulesLabel("billiards", "threeFoul=0", "eight") == nil, "an 8-ball table describes the three-foul rule")
+    Check(a.ns.TableRulesLabel("billiards", "threeFoul=0", "nine") == "No three-foul rule", "a 9-ball table lost its rule")
+    Check(a.ns.TableRulesLabel("billiards", "callAll=1", "nine") == nil, "a 9-ball table describes calling every shot")
+    Check(a.ns.TableRulesLabel("billiards", "callAll=1", "eight") == "Call every shot", "an 8-ball table lost its rule")
+end)
+
+Test("billiards: the lobby describes a table's rules for its own type only", function()
+    local a, b = Pair()
+    ListView(b)
+    Check(a.ns.tables.Create("billiards", true, true, "nine", { callAll = true, threeFoul = false }), "no table")
+    Run(3)
+    local t = b.ns.tables.Get(a.ns.tables.Mine().id)
+    b:Slash("")
+    Run(1)
+    local row = Find(b, function(f) return f.table == t and f.picture end)
+    row.picture.scripts.OnEnter(row.picture)
+    local tip = table.concat(b.base.GameTooltip.tipLines or {}, " | ")
+    Check(tip:find("No three%-foul rule") and not tip:find("Call every shot"), "the lobby tooltip says: " .. tip)
+end)
+
+Test("billiards: the status says when to call on an open table and where ball in hand goes", function()
+    local a, board = PoolPractice("eight", { callAll = true })
+    local P = a.ns.games.billiards
+    local state = a.ns.match.Current().state
+    state.phase, state.turn, state.inHand, state.open = "play", 1, false, true
+    Check(P.Status(state, 1):find("open") and P.Status(state, 1):find("Click a pocket"), "no call hint on an open table: "
+        .. P.Status(state, 1))
+    state.inHand, state.inKitchen = true, true
+    Check(P.Status(state, 1):find("behind the line"), "ball in hand doesn't say behind the line")
+    state.inKitchen = false
+    Check(not P.Status(state, 1):find("behind the line"), "ball in hand anywhere says behind the line")
+end)
+
+Test("8-ball: if every solid and stripe goes down on an open table, both players are on the 8", function()
+    local a = Client("Mali Gnosis")
+    local P = a.ns.games.billiards
+    local state = P.New(2, 1, 5, nil, "eight", {})
+    state.phase, state.inHand, state.open = "play", false, true
+    for n = 1, 15 do if n ~= 8 then state.balls[n].down = 1 end end
+    state.balls[0] = { x = 200, y = 175 }
+    state.balls[8] = { x = 500, y = 175 }
+    local targets = P.Targets(state, 1)
+    Check(#targets == 1 and targets[1] == 8 and P.Cleared(state, 1) and P.Cleared(state, 2), "the 8 isn't everyone's ball")
+    local eight = { first = 8, rails = {}, hits = { { 10, 0, 8, 500 } }, cushions = {}, pockets = { { 70, 8, 3 } } }
+    Check(P.Judge(state, 2, { call = { 8, 3 } }, eight).wins == 2, "the called 8 didn't win")
+    Check(P.Judge(state, 2, {}, eight).wins == 1, "an uncalled 8 didn't lose")
+    local fresh = P.New(2, 1, 5, nil, "eight", {})
+    Check(not P.Cleared(fresh, 1), "a fresh rack reads as cleared")
+    for _ = 1, 40 do
+        if state.result or state.rack > 1 then break end
+        local seat = P.Turn(state)
+        P.Apply(state, seat, P.Bot(P.Load(P.Save(state)), seat, "normal"))
+    end
+    Check(state.rack > 1 or state.result, "the rack never ended")
+end)
+
+Test("9-ball: two fouls in a row show on the plate and in the log, and the third says why the rack went", function()
+    local a, board = PoolPractice("nine")
+    local state = a.ns.match.Current().state
+    Check(state.threeFoul, "three fouls isn't on")
+    local function Foul(fouls, winner)
+        state.fouls[1] = fouls
+        state.action = { kind = "shot", seat = 1, before = {}, frames = { { t = 0 }, { t = 4 } }, shot = { power = 500 },
+            events = { pockets = {}, hits = {}, cushions = {} }, verdict = { foul = "missed" }, rackWinner = winner }
+        board:Update(state, 1, true, nil)
+        for _ = 1, 40 do
+            if not board:Busy() then break end
+            Run(0.05)
+        end
+    end
+    Foul(1)
+    Check(not board.plates[1].detail.text:find("2 fouls"), "one foul showed as two")
+    Foul(2)
+    Check(board.plates[1].detail.text:find("2 fouls"), "two fouls didn't show on the plate: " .. board.plates[1].detail.text)
+    Check(board.history[#board.history]:find("on two fouls"), "no warning in the log: " .. board.history[#board.history])
+    Foul(0, 2)
+    local said = table.concat(board.history, "\n")
+    Check(said:find("fouled three times in a row"), "the log didn't say why the rack went")
+    Check(not board.plates[1].detail.text:find("2 fouls"), "the warning stayed after the fouls reset")
+end)
+
+Test("billiards: only a real bank or kick gets its shout: not the jaws, not the rail at the pocket, not a pinball", function()
+    local a = Client("Mali Gnosis")
+    local P = a.ns.games.billiards
+    local function Shout(cushions, pocket, hits)
+        return P.Shout({ seat = 1, verdict = { keep = true }, shot = {},
+            events = { first = 3, hits = hits or { { 10, 0, 3, 500 } }, cushions = cushions, pockets = { { 80, 3, pocket } } } },
+            { mode = "nine" })
+    end
+    Check(Shout({ { 40, 3, 300, 3 } }, 2) == "Bank shot!", "a one-rail bank across the table got no shout")
+    Check(Shout({ { 30, 3, 300, 5 }, { 50, 3, 250, 3 } }, 6) == "Bank shot!", "a two-rail bank got no shout")
+    Check(Shout({ { 70, 3, 300, 9 } }, 3) == nil, "clipping the jaw going in was called a bank")
+    Check(Shout({ { 70, 3, 300, 2 } }, 3) == nil, "the rail at the pocket's end was called a bank")
+    Check(Shout({ { 40, 3, 300, 1 }, { 60, 3, 100, 1 } }, 1) == nil, "running down the rail into the corner was called a bank")
+    Check(Shout({ { 20, 3, 300, 3 }, { 40, 3, 300, 6 }, { 60, 3, 300, 2 } }, 1) == nil, "a ball off three rails was called a bank")
+    Check(Shout({ { 40, 3, 300, 4 }, { 70, 3, 200, 13 } }, 6) == nil, "a rail at the pocket's end plus its jaw was called a bank")
+    Check(Shout({ { 5, 0, 600, 8 } }, 1, { { 20, 0, 3, 400 } }) == nil, "the cue ball off a jaw was called a kick")
+    Check(Shout({ { 5, 0, 600, 5 } }, 1, { { 20, 0, 3, 400 } }) == "Kick shot!", "a kick off a rail got no shout")
+    -- Over Jester's own games, a bank is the odd shot, not two in every five.
+    math.randomseed(7)
+    local scoring, banks = 0, 0
+    for game = 1, 30 do
+        local state = P.New(2, 1, 300 + game, nil, game % 2 == 0 and "nine" or "eight", { race = "1" })
+        for _ = 1, 120 do
+            if state.result then break end
+            local seat = P.Turn(state)
+            P.Apply(state, seat, P.Bot(P.Load(P.Save(state)), seat, game % 3 == 0 and "easy" or "normal"))
+            local action = state.action
+            if action and action.kind == "shot" and next(action.events.pockets) and not action.breakShot
+                and (action.verdict.keep or action.rackWinner == action.seat) then
+                scoring = scoring + 1
+                if P.Shout(action, state) == "Bank shot!" then banks = banks + 1 end
+            end
+        end
+    end
+    Check(scoring > 150, "too few scoring shots to judge: " .. scoring)
+    Check(banks > 0 and banks / scoring < 0.08, string.format("%d banks in %d scoring shots", banks, scoring))
+end)
+
+Test("billiards: who says what: charge, sighs and laughs, cheers and congratulations, nod and no, thanks, a cry and a train", function()
+    local a, board = PoolPractice("nine")
+    local state = a.ns.match.Current().state
+    Check(not board.speaker:Say(board.table, 1, "cheer", false), "a line spoke over Jester's hello")
+    Run(4)
+    local said = {}
+    local say = board.speaker.Say
+    board.speaker.Say = function(speaker, t, seat, emote, ...)
+        said[#said + 1] = seat .. emote
+        return say(speaker, t, seat, emote, ...)
+    end
+    local function Shot(seat, extra, events, verdict)
+        local action = { kind = "shot", seat = seat, before = {}, frames = { { t = 0 }, { t = 4 } }, shot = { power = 500 },
+            events = events or { pockets = {}, hits = { { 10, 0, 3, 500 } }, cushions = {} }, verdict = verdict or { keep = true } }
+        for k, v in pairs(extra or {}) do action[k] = v end
+        action.events.pockets, action.events.cushions = action.events.pockets or {}, action.events.cushions or {}
+        said = {}
+        state.action = action
+        board:Update(state, 1, true, nil)
+        for _ = 1, 40 do
+            if not board:Busy() then break end
+            Run(0.05)
+        end
+        Run(4)
+        return table.concat(said, ",")
+    end
+    local function Choice(seat, kind)
+        said = {}
+        state.action = { kind = kind, seat = seat }
+        board:Update(state, 1, true, nil)
+        Run(0.5)
+        return table.concat(said, ",")
+    end
+    Check(Shot(1, { breakShot = true, shot = { power = 900 } }) == "1charge", "no charge on a hard break")
+    Check(Shot(1, { breakShot = true, shot = { power = 500 } }) == "", "a soft break got a charge")
+    local scratch = { pockets = { { 30, 0, 2 } }, hits = { { 10, 0, 3, 500 } } }
+    local heard = {}
+    for i = 1, 6 do heard[i] = Shot(1, nil, scratch, { foul = "scratch" }) end
+    Check(heard[1] == "1sigh" and heard[2] == "1sigh,2laugh" and heard[3] == "1sigh" and heard[4] == "1sigh,2laugh"
+        and heard[6] == "1sigh,2rasp", "scratches: " .. table.concat(heard, " | "))
+    local bank = { first = 3, hits = { { 10, 0, 3, 500 } }, cushions = { { 40, 3, 300, 3 } }, pockets = { { 80, 3, 2 } } }
+    Check(Shot(1, nil, bank) == "1cheer", "the first shout wasn't the shooter's cheer")
+    Check(Shot(1, nil, bank) == "2congratulate", "the second shout wasn't the other player's congratulations")
+    Check(Shot(1, nil, bank) == "1cheer", "the shouts didn't take turns")
+    Check(Choice(2, "accept") == "2nod" and Choice(1, "giveback") == "1no", "no nod or no for the push-out choice")
+    local nine = { first = 9, hits = { { 10, 0, 9, 500 } }, pockets = { { 60, 9, 2 } } }
+    local runs = {}
+    for i = 1, 2 do
+        Shot(1, { breakShot = true })
+        runs[i] = Shot(1, { rackWinner = 1 }, nine)
+    end
+    Check(runs[1] == "1cheer" and runs[2] == "1train", "break and runs: " .. table.concat(runs, " | "))
+    Shot(2, { breakShot = true })
+    Check(Shot(1, { rackWinner = 1 }, nine) == "1cheer", "a rack won after the other player shot wasn't a cheer")
+    state.result = { winner = 1, reason = "race" }
+    Check(Shot(1, { rackWinner = 1 }, nine) == "1thank", "the match winner didn't give thanks: " .. table.concat(said, ","))
+    state.mode = "eight"
+    local eight = { first = 8, hits = { { 10, 0, 8, 500 } }, pockets = { { 60, 8, 2 } } }
+    Check(Shot(1, { rackWinner = 2 }, eight, { keep = false, foul = "early eight" }) == "1cry,2thank",
+        "losing the match on the 8: " .. table.concat(said, ","))
+    state.mode, state.result = "nine", nil
+    board.speaker.Say = say
+end)
+
+Test("billiards: Jester thinks only once the table is still, in small slices, pauses before he shoots and lines up his cue first", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(31)
+    local P, physics = a.ns.games.billiards, a.ns.poolphysics
+    local board
+    local starts, busyStarts, sliced, unsliced = 0, 0, 0, 0
+    local bot = P.Bot
+    P.Bot = function(...)
+        starts = starts + 1
+        if board and board:Busy() then busyStarts = busyStarts + 1 end
+        return bot(...)
+    end
+    local shoot = physics.Shoot
+    physics.Shoot = function(balls, shot, every, pause)
+        local _, main = coroutine.running()
+        if not main then
+            if pause then sliced = sliced + 1 else unsliced = unsliced + 1 end
+        end
+        return shoot(balls, shot, every, pause)
+    end
+    a.ns.tables.CreatePractice("billiards", "normal", "nine", { race = "2" }, 1)
+    Run(1)
+    board = GameBoard(a, "billiards")
+    local gaps, previewed, unpreviewed, seen = {}, 0, 0, nil
+    local shownAt, lastWait
+    for _ = 1, 3000 do
+        local match = a.ns.match.Current()
+        if match.result or #gaps >= 6 then break end
+        local action = match.state.action
+        if action ~= seen then
+            if action and action.kind == "shot" and action.seat == 2 and shownAt and lastWait then
+                gaps[#gaps + 1] = { a.env.GetTime() - shownAt, lastWait }
+            end
+            seen = action
+            shownAt, lastWait = a.env.GetTime(), nil
+            if P.Turn(match.state) == 2 and not match.result then
+                lastWait = (action and action.frames and #action.frames * 4 / 240 or 0) + 1.6
+                    + (match.state.inHand and 0.5 or 0)
+            end
+        end
+        if board.preview and not board.play and P.Turn(match.state) == 2 then
+            board.sawPreview = true
+        end
+        if action ~= seen then
+        elseif action and action.seat == 2 and action.kind == "shot" and board.play and not board.countedPreview then
+            board.countedPreview = true
+            if board.sawPreview then previewed = previewed + 1 else unpreviewed = unpreviewed + 1 end
+            board.sawPreview = nil
+        elseif not board.play then
+            board.countedPreview = nil
+        end
+        if not PoolTurn(a) then Run(0.05) end
+    end
+    P.Bot, physics.Shoot = bot, shoot
+    Check(starts > 0, "Jester never thought")
+    Check(busyStarts == 0, "Jester started thinking while a shot was still showing (" .. busyStarts .. " times)")
+    Check(sliced > 0 and unsliced == 0, "Jester's shots weren't simulated in slices: " .. sliced .. " sliced, " .. unsliced .. " whole")
+    Check(#gaps >= 2, "too few of Jester's shots to time")
+    for _, gap in ipairs(gaps) do
+        Check(gap[1] >= gap[2] - 0.06, string.format("Jester shot %.2f s after the last shot appeared; it rolls and waits %.2f s", gap[1], gap[2]))
+        Check(gap[1] <= gap[2] + 0.8 + 0.3, string.format("Jester took %.2f s, longer than the pause and spread allow", gap[1]))
+    end
+    Check(previewed > 0 and unpreviewed == 0, "Jester's cue didn't line up before his shots: " .. previewed .. " shown, "
+        .. unpreviewed .. " not")
+end)
+
+Test("billiards: Jester's paced wait adds half a second with ball in hand, and the preview ends with the shot", function()
+    local a = Client("Mali Gnosis")
+    local P = a.ns.games.billiards
+    local plain = P.BotWait({ action = { frames = { 1, 2, 3, 4, 5, 6 } } })
+    local inHand = P.BotWait({ action = { frames = { 1, 2, 3, 4, 5, 6 } }, inHand = true })
+    Check(math.abs(plain - (24 / 240 + P.botPace)) < 1e-9 and P.botPace >= 1.6, "the wait isn't the roll and the pace: " .. plain)
+    Check(math.abs(inHand - plain - 0.5) < 1e-9, "ball in hand didn't add half a second")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("billiards", "normal", "nine", nil, 1)
+    Run(1)
+    local board = GameBoard(a, "billiards")
+    local state = a.ns.match.Current().state
+    local physics = a.ns.poolphysics
+    board:Preview(2, P.ShotMove({ dx = 1000, dy = 0, power = 600, follow = 0, side = 0,
+        cx = math.floor((physics.HEAD[1] - 20) * physics.GRID), cy = math.floor(physics.HEAD[2] * physics.GRID) }))
+    Check(board.preview, "no preview from Jester's move")
+    Run(0.6)
+    Check(board.cue:IsShown() and board.cueShadow:IsShown(), "Jester's cue and its shadow didn't show while he lined up")
+    Check(math.abs(board.preview.target) < 1e-6 and math.abs(board.preview.from) > 0.3,
+        "the cue doesn't swing onto Jester's line from off it")
+    state.action = { kind = "shot", seat = 2, before = {}, frames = { { t = 0 }, { t = 4 } }, shot = { power = 600 },
+        events = { pockets = {}, hits = {}, cushions = {} }, verdict = { keep = false } }
+    board:Update(state, 1, false, nil)
+    Check(not board.preview, "the preview stayed after the shot came in")
+end)
+
+Test("billiards: room first, the table matches it, ball sets change only the material, and each table has its own cue", function()
+    local a, board = PoolPractice("nine")
+    local P = a.ns.games.billiards
+    local keys = {}
+    for i, option in ipairs(P.options) do keys[i] = option.key end
+    Check(keys[1] == "room" and keys[2] == "deck" and keys[3] == "balls" and keys[4] == "cue",
+        "options out of order: " .. table.concat(keys, ","))
+    Check(P.options[4].default == "table" and P.options[4].choices[1][2] == "Match the table", "the cue doesn't match the table by default")
+    Check(board.next.label.text == "Highlight targets", "the highlight button reads " .. tostring(board.next.label.text))
+    Check(P.options[1].default == "cardroom" and P.options[2].default == "room" and P.options[3].default == "vintage",
+        "the defaults aren't Card Room, Match the room and Vintage")
+    Check(P.options[2].choices[1][1] == "room" and P.options[2].choices[1][2] == "Match the room", "no Match the room")
+    local sets = {}
+    for _, choice in ipairs(P.options[3].choices) do sets[#sets + 1] = choice[1] end
+    Check(table.concat(sets, ",") == "standard,glass,pearl,vintage,neon", "ball sets: " .. table.concat(sets, ","))
+    local function Set(key, value)
+        a.ns.SetGameOption("billiards", key, value)
+        board:Dress()
+    end
+    local function Cue() return board.cueTex.texture or "" end
+    for room, deck in pairs({ cardroom = "classic", lounge = "mali", tavern = "tavern", felden = "fel", terrace = "frost" }) do
+        Set("room", room)
+        Check(board.deck == deck and Cue():find("cue%-" .. deck .. "$"), "room " .. room .. " didn't bring its table and cue: "
+            .. tostring(board.deck) .. " " .. Cue())
+    end
+    Set("room", "tavern")
+    Set("deck", "frost")
+    Check(board.deck == "frost" and board.roomKey == "tavern" and Cue():find("cue%-frost$"),
+        "a table chosen apart from the room didn't stick")
+    Set("room", "deck")
+    Set("deck", "deck")
+    Check(board.roomKey == "cardroom" and board.deck == "classic", "an old saved choice didn't fall back to the Card Room")
+    Set("deck", "room")
+    Set("room", "tavern")
+    Set("cue", "fel")
+    Check(Cue():find("cue%-fel$") and board.deck == "tavern", "a chosen cue didn't replace the table's own")
+    Set("room", "terrace")
+    Check(Cue():find("cue%-fel$"), "the chosen cue went back to the table's when the room changed")
+    Set("cue", "table")
+    Check(Cue():find("cue%-frost$"), "Match the table didn't bring the table's cue back")
+    Set("room", "tavern")
+    local rail = board.tinted.rail[1]
+    Check(#board.tinted.rail >= 4 + 2 + 8 and #board.tinted.diamond == 18 and #board.tinted.glow > 0, "table pieces missing")
+    local before = { rail:GetVertexColor() }
+    Set("room", "felden")
+    local after = { rail:GetVertexColor() }
+    Check(before[1] ~= after[1] or before[2] ~= after[2], "the rail pieces didn't take the table's colour")
+    Check(board.tinted.glow[1]:IsShown(), "the fel table lost its glow")
+    Set("room", "tavern")
+    Check(not board.tinted.glow[1]:IsShown(), "the glow showed on a table that has none")
+    local ball3, ball11 = board.balls[3], board.balls[11]
+    Set("balls", "standard")
+    local colour3 = { ball3.disc:GetVertexColor() }
+    for _, set in ipairs(sets) do
+        Set("balls", set)
+        Check(board.ballSetShown == set and ball3.disc.texture:find("balls%-" .. set .. "$")
+            and ball3.shadowTex.texture:find("balls%-" .. set .. "$"), "the " .. set .. " set didn't change the material")
+        Check(ball3.finish:IsShown() == (set ~= "standard"), "the " .. set .. " finish layer is wrong")
+    end
+    Set("balls", "glass")
+    Check(ball3.finish.blend == "ADD", "glass isn't lit additively")
+    Set("balls", "neon")
+    Check(ball3.shadowTex.blend == "ADD", "neon balls don't glow onto the cloth")
+    local r3, g3, b3 = ball3.finish:GetVertexColor()
+    local band = { ball11.band:GetVertexColor() }
+    Check(r3 > b3 and band[1] > band[3], "neon lost the 3 and 11 reds")
+    local maroonGlow = { board.balls[7].finish:GetVertexColor() }
+    local maroon = { board.balls[7].disc:GetVertexColor() }
+    Check(maroonGlow[1] / maroon[1] < r3 / ball3.disc.vertex[1] - 0.1,
+        "neon maroon glows as strongly as red, so it reads as red")
+    Set("balls", "standard")
+    local again = { ball3.disc:GetVertexColor() }
+    Check(math.abs(again[1] - colour3[1]) < 1e-6 and math.abs(again[2] - colour3[2]) < 1e-6, "Standard didn't put the colours back")
+    Check(ball3.shadowTex.blend ~= "ADD", "Standard kept the neon glow")
+end)
+
+Test("billiards: the table pieces stay inside their pictures and on the table's edge", function()
+    local a, board = PoolPractice("nine")
+    local seen = 0
+    for _, list in pairs(board.tinted) do
+        for _, texture in ipairs(list) do
+            local coords = texture.coords
+            if coords then
+                for _, c in ipairs(coords) do
+                    Check(c >= -1e-6 and c <= 1 + 1e-6, "a piece reads past the end of its picture")
+                end
+                seen = seen + 1
+            end
+            Check(not texture.subLevel or (texture.subLevel >= -8 and texture.subLevel <= 7), "a piece is outside the layer levels")
+        end
+    end
+    Check(seen > 20, "too few strips to check: " .. seen)
+    local order = { cushion = 3, rail = 4, caps = 5, glow = 6, diamond = 7 }
+    for name, level in pairs(order) do
+        for _, texture in ipairs(board.tinted[name]) do
+            Check(texture.subLevel == level, name .. " piece drawn at level " .. tostring(texture.subLevel) .. ", not " .. level)
+        end
+    end
+    local corners = 0
+    for _, texture in ipairs(board.tinted.glow) do
+        if texture.texture:find("corner%-") or texture.texture:find("side%-") then corners = corners + 1 end
+    end
+    Check(corners == 6, "the glow has no corner and side pieces: " .. corners)
+end)
+
+Test("a guest's lost move still reaches the host after the guest has moved again", function()
+    math.randomseed(5)
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" })
+    local a, b, c = clients[1], clients[2], clients[3]
+    -- Cara finishes a trick she takes, so she moves twice in a row; the first of
+    -- the two is lost on its way to the host. Its resend should bring it in a
+    -- few seconds, without waiting for Cara to give up and resync.
+    local armed, lostSeq, lostAt, arrived = false, nil, nil, nil
+    world.drop = function(text, to, _, from)
+        if armed and not lostSeq and from == c and to == a and text:find(":MOVE:") then
+            lostSeq, lostAt = tonumber(text:match(":MOVE:[^:]*:%d+:(%d+):")), a.env.GetTime()
+            return true
+        end
+        return lostSeq and from == c and to == a and text:find(":MOVE:") and tonumber(text:match(":MOVE:[^:]*:%d+:(%d+):")) == lostSeq
+            and a.env.GetTime() - lostAt < 1 or false
+    end
+    PlaySpades(clients, 1200, function()
+        local state, S = c.ns.match.Current().state, c.ns.games.spades
+        if not armed and state.phase == "play" and state.turn == 3 and #S.Trick(state) == 3 then
+            local move = S.Choose(state, 3, "normal")
+            local trick = S.Trick(state)
+            trick[4] = { seat = 3, card = move:sub(2) }
+            if S.Rules(state):Winner(trick) == 3 then armed = true end
+        end
+        if lostSeq and not arrived and a.ns.match.Current().seq >= lostSeq then arrived = a.env.GetTime() end
+        return a.ns.match.Current().state.hand >= 2
+    end)
+    world.drop = nil
+    Run(10)
+    Check(lostSeq, "Cara never took a trick")
+    Check(arrived and arrived - lostAt < 8, "the lost move took " .. tostring(arrived and (arrived - lostAt)) .. "s to reach the host")
+    Check(a.ns.match.Current().state.hand >= 2, "the game stalled after the host missed Cara's move")
+    Check(SpadesSave(b) == SpadesSave(a) and SpadesSave(c) == SpadesSave(a), "the table split")
+end)
+
+Test("a guest whose moves never reach the host keeps asking for the host's copy, and play goes on", function()
+    math.randomseed(6)
+    local clients = SpadesTable({ "Mali Gnosis", "Ithras Grimvalor", "Cara Wynd" })
+    local a, b, c = clients[1], clients[2], clients[3]
+    -- Everything Cara sends the host is lost for a long while: her moves, their
+    -- resends, and her asks for the host's copy.
+    local from
+    world.drop = function(text, to, _, sender)
+        return from and sender == c and to == a and a.env.GetTime() - from < 40
+            and (text:find(":MOVE:") or text:find(":SYNC")) and true or false
+    end
+    PlaySpades(clients, 1500, function()
+        local state = c.ns.match.Current().state
+        if not from and state.phase == "play" and state.turn == 3 then from = a.env.GetTime() end
+        return a.ns.match.Current().state.hand >= 2
+    end)
+    world.drop = nil
+    Run(15)
+    Check(from, "Cara never had a turn")
+    Check(a.ns.match.Current().state.hand >= 2, "the table never got past Cara's lost moves")
+    Check(SpadesSave(b) == SpadesSave(a) and SpadesSave(c) == SpadesSave(a), "the table split")
+end)
+
 Test("log is capped and saved", function()
     local a = Client("Mali Gnosis")
     a:Login()
     for _ = 1, 400 do a.ns.comm.Log("x") end
     Check(#a.env.MaliGuildGamesDB.log == 300, "log not capped")
+end)
+
+Test("game buttons sit in the title bar beside the icons, the title stops short of them, and the chat has more room", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("chess", "easy")
+    Run(1)
+    local window = a.env.MaliGuildGamesGamechess
+    local kit = a.ns.tablekit
+    local resign, offer = window.resign, window.offer
+    Check(a:Visible(resign) and a:Visible(offer) and resign.parent == window and offer.parent == window,
+        "Resign and Offer draw aren't up in the title bar")
+    local p, q = resign.points[1], offer.points[1]
+    Check(p[1] == "RIGHT" and p[2] == window.help and p[3] == "LEFT", "Resign isn't just left of the help button")
+    Check(q[1] == "RIGHT" and q[2] == resign and q[3] == "LEFT", "Offer draw isn't just left of Resign")
+    Check(resign.fillColor == kit.STOP and offer.fillColor == kit.PLAIN, "Resign isn't red, or Offer draw isn't plain")
+    local stop
+    for _, point in ipairs(window.title.points) do
+        if point[1] == "RIGHT" then stop = point[2] end
+    end
+    Check(stop == offer and window.title.wordWrap == false, "the title doesn't stop short of the buttons on one line")
+    resign:Click()
+    Run(0.1)
+    Check(resign:GetText() == "Really resign?" and resign:GetWidth() > 76 and offer.points[1][2] == resign,
+        "the question didn't widen Resign with Offer draw kept beside it")
+    Run(3)
+    Check(resign:GetText() == "Resign" and resign:GetWidth() == 76, "Resign didn't go back to its own size")
+    Check(not a:Visible(window.rematch) and not a:Visible(window.ask), "after-game buttons showing mid-game")
+    a.ns.match.Resign()
+    Run(2)
+    Check(a:Visible(window.rematch) and window.rematch.points[1][2] == window.help, "Rematch didn't take Resign's place")
+end)
+
+Test("welcome: the first lobby of a session brings the tips, until the box is ticked", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a:Slash("")
+    Run(0.5)
+    local welcome = a.env.MaliGuildGamesWelcome
+    Check(welcome and a:Visible(welcome) and a:Text("^Welcome to Mali's Tavern!$"), "no welcome with the first lobby")
+    for _, tip in ipairs({ "gear on the lobby and every game", "%? explains the rules", "%+ seat to join a game",
+        "minimap button or type /mgg", "Lobby chat is its own chat", "logged by Blizzard" }) do
+        Check(a:Text(tip), "the welcome doesn't say: " .. tip)
+    end
+    Check(welcome.floor.key == "lounge" and not welcome.never:GetChecked(), "the welcome isn't on the lobby's floor, unticked")
+    a:Button("Let's play!"):Click()
+    Check(not a:Visible(welcome) and not a.env.MaliGuildGamesDB.hideWelcome, "Let's play didn't just close it")
+    a:Slash("")
+    a:Slash("")
+    Run(0.5)
+    Check(a:Visible(a.ns.lobbyWindow) and not a:Visible(welcome), "the welcome came back in the same session")
+
+    local a2 = Client("Mali Gnosis")
+    a2.env.MaliGuildGamesDB = a.env.MaliGuildGamesDB
+    a2:Login()
+    Run(3)
+    a2:Slash("")
+    Run(0.5)
+    welcome = a2.env.MaliGuildGamesWelcome
+    Check(welcome and a2:Visible(welcome), "the welcome didn't come back next session with the box unticked")
+    welcome.never:Click()
+    welcome:Hide()
+    Check(a2.env.MaliGuildGamesDB.hideWelcome == true, "ticking the box and closing didn't remember it")
+
+    local a3 = Client("Mali Gnosis")
+    a3.env.MaliGuildGamesDB = a2.env.MaliGuildGamesDB
+    a3:Login()
+    Run(3)
+    a3:Slash("")
+    Run(0.5)
+    welcome = a3.env.MaliGuildGamesWelcome
+    Check(not welcome or not a3:Visible(welcome), "the welcome showed after the box was ticked")
+    a3.ns.db.lobbyRoom = "felden"
+    a3:Slash("welcome")
+    Run(0.5)
+    welcome = a3.env.MaliGuildGamesWelcome
+    Check(welcome and a3:Visible(welcome) and welcome.never:GetChecked(), "/mgg welcome didn't bring it back, ticked")
+    Check(welcome.floor.key == "felden", "the welcome didn't follow the lobby's room")
+    welcome.never:Click()
+    a3:Button("Let's play!"):Click()
+    Check(a3.env.MaliGuildGamesDB.hideWelcome == nil, "unticking the box didn't bring the welcome back for next time")
+end)
+
+Test("New table: Your table while seated, Back to table while watching, and an open window comes to the front", function()
+    local a, b = Pair()
+    a:Slash("")
+    Run(1)
+    local lobby = a.ns.lobbyWindow
+    local button = lobby.create
+    local kit = a.ns.tablekit
+    local function Raise(window)
+        for _, hook in ipairs(window.hooks.OnMouseDown or {}) do hook(window) end
+    end
+    Check(button:GetText() == "New table" and button:IsEnabled() and button.fillColor == kit.GO, "not a green New table to start")
+    button:Click()
+    local newTable = a.env.MaliGuildGamesNewTable
+    Check(newTable and a:Visible(newTable), "New table didn't open")
+    Raise(lobby)
+    Check(Above(lobby, newTable), "the lobby didn't come up over New table")
+    button:Click()
+    Check(Above(newTable, lobby), "an open New table didn't come to the front")
+    newTable:Hide()
+
+    Check(a.ns.tables.Create("chess", true, true), "no table")
+    Run(2)
+    Check(button:GetText() == "Your table" and button:IsEnabled() and button.fillColor == kit.MALI,
+        "not a purple Your table while hosting: " .. tostring(button:GetText()))
+    local tableWindow = a.ns.tableWindow
+    Raise(lobby)
+    Check(Above(lobby, tableWindow), "the lobby didn't come up over the table")
+    button:Click()
+    Check(a:Visible(tableWindow) and Above(tableWindow, lobby), "Your table didn't bring the table to the front")
+    Check(not a:Visible(newTable), "Your table opened New table")
+    Raise(lobby)
+    a.ns.ShowTable(a.ns.tables.Mine())
+    Check(Above(tableWindow, lobby), "clicking your own table didn't bring its open window to the front")
+    a.ns.tables.Leave()
+    Run(3)
+    Check(button:GetText() == "New table" and button.fillColor == kit.GO, "not New table after leaving: " .. tostring(button:GetText()))
+
+    Check(b.ns.tables.Create("darts", true, true), "b has no table")
+    Run(3)
+    Check(a.ns.tables.Watch(b.ns.tables.Mine().id), "a couldn't watch")
+    Run(3)
+    Check(button:GetText() == "Back to table" and button:IsEnabled(), "not Back to table while watching: " .. tostring(button:GetText()))
+    tableWindow:Hide()
+    button:Click()
+    Check(a:Visible(tableWindow) and Above(tableWindow, lobby), "Back to table didn't bring the watched table forward")
+    a.ns.tables.Leave()
+    Run(3)
+
+    a.ns.tables.CreatePractice("chess", "easy")
+    Run(2)
+    local game = a.env.MaliGuildGamesGamechess
+    Check(button:GetText() == "Your table", "not Your table at practice: " .. tostring(button:GetText()))
+    game:Hide()
+    Raise(lobby)
+    button:Click()
+    Check(a:Visible(game) and Above(game, lobby), "Your table didn't bring the game back to the front")
+end)
+
+Test("resigning a game that plays on: practice ends it, and out at a guild table the button is Leave", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("holdem", "normal", "cash", { chips = "1000", blinds = "10" }, 3)
+    Run(2)
+    local window = a.env.MaliGuildGamesGameholdem
+    local seat = a.ns.match.MySeat()
+    window.resign:Click()
+    window.resign:Click()
+    Run(1)
+    local result = a.ns.match.Current().result
+    Check(result and result.resigned == seat and result.winner and result.winner ~= seat,
+        "resigning at practice didn't end the game")
+    local stacks, best = a.ns.match.Current().state.stacks, nil
+    for s = 1, 4 do
+        if s ~= seat and (not best or stacks[s] > stacks[best]) then best = s end
+    end
+    Check(result.winner == best, "the biggest stack didn't win")
+    Check(not window.resign:IsShown(), "Resign came back after the game ended")
+
+    local mali, ithras, kesh = Client("Mali Gnosis"), Client("Ithras Grimvalor"), Client("Kesh Ironvow")
+    for _, client in ipairs({ mali, ithras, kesh }) do client:Login() end
+    Run(10)
+    Check(mali.ns.tables.Create("holdem", true, true, "cash", { chips = "1000", blinds = "10" }), "no table")
+    Run(2)
+    local id = mali.ns.tables.Mine().id
+    Check(ithras.ns.tables.Sit(id, 0), "Ithras didn't sit")
+    Run(3)
+    Check(kesh.ns.tables.Sit(id, 0), "Kesh didn't sit")
+    Run(3)
+    Check(mali.ns.tables.Start(), "the game didn't start")
+    Run(3)
+    local guest = ithras.env.MaliGuildGamesGameholdem
+    Check(guest.resign:GetText() == "Resign", "not Resign while still in: " .. tostring(guest.resign:GetText()))
+    guest.resign:Click()
+    guest.resign:Click()
+    Run(3)
+    Check(not ithras.ns.match.Current().result and not mali.ns.match.Current().result, "the game ended for the rest")
+    Check(guest.resign:IsShown() and guest.resign:GetText() == "Leave", "out of the game, the button isn't Leave: "
+        .. tostring(guest.resign:IsShown()) .. " " .. tostring(guest.resign:GetText()))
+    guest.resign:Click()
+    guest.resign:Click()
+    Run(3)
+    Check(not ithras.ns.tables.Where("Ithras Grimvalor"), "Leave didn't take Ithras from the table")
+    Check(not mali.ns.match.Current().result, "Ithras leaving ended the game")
+end)
+
+Test("the name: Mali's Tavern on the lobby, the minimap and an away friend's tip, with /mgg kept", function()
+    local a = Client("Mali Gnosis", { guild = false, friends = { "Cy Lightfoot" } })
+    local c = Client("Cy Lightfoot", { guild = false, friends = { "Mali Gnosis" } })
+    a:Login()
+    c:Login()
+    Run(10)
+    c.online = false
+    Fire(a, "FRIENDLIST_UPDATE")
+    Run(2)
+    Check(a.env.SLASH_MALIGUILDGAMES1 == "/mgg", "the command changed")
+    a:Slash("")
+    Run(1)
+    Check(a:Visible(a.ns.lobbyWindow) and a:Text("^Mali's Tavern$"), "the lobby isn't called Mali's Tavern")
+    local row = Find(a, function(f) return f.player == "Cy Lightfoot" and f.avatar end)
+    Check(row, "no row for the away friend")
+    row.scripts.OnEnter(row)
+    local tip = table.concat(a.base.GameTooltip.tipLines or {}, " | ")
+    Check(tip:find("\nNot in Mali's Tavern right now.$"), "away friend's tip: " .. tip)
+    local button = MinimapButton(a)
+    button.scripts.OnEnter(button)
+    Check(a.base.GameTooltip.text == "Mali's Tavern", "minimap tip: " .. tostring(a.base.GameTooltip.text))
+    for _, line in ipairs(a.out) do
+        Check(not line:find("Guild Games") and not line:find("MGG"), "the old name reached chat: " .. line)
+    end
+    for _, file in ipairs(FILES) do
+        local source = io.open(ROOT .. file):read("a")
+        Check(not source:find("Guild Games") and not source:find("\"MGG"), file .. " still shows the old name")
+    end
+    local toc = io.open(ROOT .. "MaliGuildGames.toc"):read("a")
+    Check(toc:find("\n## Title: Mali's Tavern\n", 1, true), "the addon list doesn't say Mali's Tavern")
+end)
+
+Test("debug guild: a pretend guild opens lobby chat on your screen alone, and a made-up guildmate answers", function()
+    local a = Client("Mali Gnosis", { guild = false })
+    a:Login()
+    Run(3)
+    local function ChatSent(from)
+        for i = from + 1, #a.sent do
+            if tostring(a.sent[i].text):find(":T?CHAT:") then return true end
+        end
+    end
+    a.env.MaliGuildGamesDB.hideWelcome = true
+    a:Slash("")
+    Run(0.5)
+    local lobby = a.ns.lobbyWindow
+    Check(not a:Visible(lobby.chatPanel), "lobby chat showing without a guild")
+    a:Slash("debug chatfill")
+    Check(a:Said("debug guild makes a pretend one"), "chatfill without a guild or table didn't point to the pretend guild")
+    a:Slash("debug guild")
+    Run(0.5)
+    Check(a.ns.MyGuild() == "Mali Collegium" and a:Visible(lobby.chatPanel) and a:Text("^Guild Lobby: Mali Collegium$"),
+        "the pretend guild didn't open lobby chat")
+    Check(a:Said("on your screen only") and #a.ns.chat.Lines("lobby") == 0,
+        "the screen-only word should be in main chat, not the lobby log")
+    local sent = #a.sent
+    Check(a.ns.chat.Send("lobby", "anyone around?"), "couldn't post")
+    Run(0.5)
+    local lines = a.ns.chat.Lines("lobby")
+    Check(lines[#lines]:find("anyone around%?$"), "my line isn't in the lobby log")
+    a:Slash("")
+    Run(5)
+    lines = a.ns.chat.Lines("lobby")
+    local who = lines[#lines]:match("|c%x%x%x%x%x%x%x%x(.-)|r")
+    Check(who and a.ns.ConjuredAs(who) == "guild" and a.ns.IsGuildmate(who), "no made-up guildmate answered")
+    Check(a:Said("Tavern Lobby >") and a.ns.notices.Unread(), "the answer didn't reach main chat and the minimap glow")
+    Check(not ChatSent(sent), "the pretend guild sent chat out")
+    a:Slash("debug conjure")
+    Run(0.5)
+    local guildmates = 0
+    for name in pairs(a.ns.peers) do
+        if a.ns.ConjuredAs(name) == "guild" and a.ns.IsGuildmate(name) then guildmates = guildmates + 1 end
+    end
+    Check(guildmates >= 3, "conjure didn't bring made-up guildmates with the pretend guild")
+    a:Slash("debug guild")
+    Run(0.5)
+    Check(a.ns.MyGuild() == nil and not a.ns.IsGuildmate(who), "the pretend guild didn't go")
+    a:Slash("")
+    Run(0.5)
+    Check(not a:Visible(lobby.chatPanel), "lobby chat stayed after the pretend guild went")
+    Check(lobby.moreDown.spot.y == 30 - lobby:GetHeight(), "without a guild the more pill isn't in its strip at the bottom: "
+        .. lobby.moreDown.spot.y)
+
+    local b = Client("Ithras Grimvalor")
+    b:Login()
+    Run(3)
+    b:Slash("debug guild")
+    Check(b:Said("already the real thing") and b.ns.MyGuild() == "Hearth & Halberd", "a real guild was pretended over")
+end)
+
+Test("cards: the dark decks and Arcane get a rim and a fine frame, picture cards have no panel, the table an edge", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(2)
+    local parent = a.env.CreateFrame("Frame", nil, a.env.UIParent)
+    local card = a.ns.cards.New(parent, 84)
+    local rims = { mali = { 186, 130, 255 }, fel = { 124, 186, 94 }, frost = { 110, 168, 226 } }
+    for deck, rgb in pairs(rims) do
+        card:SetCard("Kh", deck)
+        Check(card.rim.shown and card.frame.shown, deck .. " has no rim or frame")
+        Check(math.floor(card.rim.vertex[1] * 255 + 0.5) == rgb[1] and math.floor(card.rim.vertex[3] * 255 + 0.5) == rgb[3]
+            and math.abs(card.frame.vertex[4] - 0.32) < 0.01, deck .. "'s rim isn't its own colour")
+        card:SetCard(nil, deck)
+        Check(card.rim.shown and not card.frame.shown, deck .. ": a face-down card shows the face's frame")
+    end
+    for _, deck in ipairs({ "classic", "tavern" }) do
+        card:SetCard("Kh", deck)
+        Check(not card.rim.shown and not card.frame.shown, deck .. " got a rim")
+    end
+    local layers = 0
+    for _, layer in ipairs(card.layers) do if layer.shown then layers = layers + 1 end end
+    Check(layers == 3, "a picture card should be trim, suit and steel, got " .. layers .. " layers")
+    local function Slot(layer)
+        local margin = ((layer.coords[2] - layer.coords[1]) * 1024 - 128) / 2
+        local x, y = layer.coords[1] * 1024 + margin, layer.coords[3] * 1024 + margin
+        local j = math.floor((x - 9) / 146 + 0.5) + math.floor((y - 12) / 204 + 0.5) * 7
+        return (layer.texture:find("layers%-b") and 35 or 0) + j
+    end
+    Check(Slot(card.layers[1]) == 55 and Slot(card.layers[2]) == 50 and Slot(card.layers[3]) == 58,
+        "the king of hearts reads the wrong atlas slots: " .. Slot(card.layers[1]) .. ", " .. Slot(card.layers[2]) .. ", "
+        .. Slot(card.layers[3]))
+    card:SetCard("5h", "fel")
+    Check(math.floor(card.layers[1].vertex[2] * 255 + 0.5) == 128, "Fel's hearts aren't orange-red")
+    card:SetCard("5h", "frost")
+    Check(card.glow.shown and math.floor(card.glow.vertex[3] * 255 + 0.5) == 255 and math.abs(card.glow.vertex[4] - 0.45) < 0.01,
+        "Arcane's pips don't shimmer blue")
+    card:SetCard("5h", "mali")
+    Check(card.glow.shown and math.floor(card.glow.vertex[1] * 255 + 0.5) == 226, "Lounge's pips don't glow their own colour")
+
+    a.ns.tables.CreatePractice("hearts", "normal")
+    Run(2)
+    local board = GameBoard(a, "hearts")
+    Check(board.room.edge.shown and board.room.edge.texture:find("room%-edge%-cards"), "the card table has no edge")
+    Check(board.trick[0]:GetWidth() == 84, "trick cards are " .. board.trick[0]:GetWidth() .. " wide")
+    Check(board.banner == nil, "the old broken-suit banner is still there")
+    local own = board.seats[0].plate
+    local point = board.broken.points[1]
+    Check(board.broken:GetWidth() == 22 and point[2] == own and point[3] == "RIGHT" and point[4] == -22,
+        "the broken-suit icon isn't in your plate where the others hold their count")
+end)
+
+Test("chat logs show only whole lines: the log takes the full lines that fit, at the bottom of its space", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    local parent = a.env.CreateFrame("Frame", nil, a.env.UIParent)
+    local log = a.ns.parts.ChatLog(parent)
+    log:SetPoint("TOPLEFT", 8, -6)
+    Check(log.box.points[1][1] == "TOPLEFT" and log.points[1][1] == "BOTTOMLEFT", "the log isn't placed through its space")
+    log.box:SetSize(300, 100)
+    local _, size = log:GetFont()
+    Check(log:GetHeight() == math.floor(100 / size) * size, "the log is " .. log:GetHeight() .. " tall for lines of " .. size)
+    log.box:SetSize(300, 5)
+    Check(log:GetHeight() == size, "a tiny space should still hold one line")
+end)
+
+Test("debug help: a short list nobody is pointed to, with the connection tools one step in", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    a:Slash("help")
+    Check(a:Said("/mgg reset") and not a:Said("debug"), "the everyday help points to the testing tools")
+    local before = #a.out
+    a:Slash("debug")
+    local shown = #a.out - before
+    Check(shown <= 9 and a:Said("^.-  guild  a pretend guild") and a:Said("  net  connection tools"),
+        "the testing tools aren't a short list: " .. shown .. " lines")
+    for i = before + 1, #a.out do Check(#a.out[i] <= 110, "a help line long enough to wrap: " .. a.out[i]) end
+    before = #a.out
+    a:Slash("debug net")
+    Check(#a.out - before <= 6 and a:Said("ping <name>") and a:Said("burst %[raw%] <n>"), "the connection tools aren't listed")
+    a:Slash("debug conjure ?")
+    Check(a:Said("open | full | playing | private") and a:Said("players %[n%]"), "conjure ? doesn't list its options")
+end)
+
+Test("debug fresh: options, rooms, windows, the welcome tips and seen rules go back to a new player's", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(2)
+    a.ns.SetGameOption("chess", "flip", true)
+    a.ns.db.lobbyRoom, a.ns.db.lobbyView, a.ns.db.hideWelcome = "tavern", "list", true
+    a.ns.db.seenRules = { chess = true }
+    a.ns.charDB.lobbyChat, a.ns.charDB.sizes = 250, { lobby = { 1000, 800 } }
+    a:Slash("debug fresh")
+    local db, char = a.ns.db, a.ns.charDB
+    Check(db.gameOptions == nil and db.lobbyRoom == nil and db.lobbyView == nil and db.hideWelcome == nil
+        and db.seenRules == nil, "the account settings weren't cleared")
+    Check(char.lobbyChat == nil and char.sizes == nil, "the window sizes weren't cleared")
+    Check(a.ns.GameOption("chess", "flip") == false and a:Said("/reload"), "the defaults aren't back, or no word to /reload")
+end)
+
+local function ChatterSent(client, from)
+    for i = from + 1, #client.sent do
+        if tostring(client.sent[i].text):find(":T?CHAT:") then return true end
+    end
+end
+
+Test("Jester chatter: practice Jesters remark on big moments in the table chat only, and the gear option quiets them", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("hearts", "normal", nil, nil, 1)
+    Run(1)
+    local t = a.ns.tables.Mine()
+    local mine = a.ns.tables.SeatOf(t, a.ns.player)
+    local lines = a.ns.chat.Lines("table")
+    local sent = #a.sent
+    local spoke = 0
+    for _ = 1, 6 do
+        local before = #lines
+        a.ns.chatter.Moment(t, "moon", mine, 3)
+        Run(8)
+        if #lines > before then spoke = spoke + 1 end
+    end
+    Check(spoke >= 4, "a moon shot of yours got a word only " .. spoke .. " times in 6")
+    local colors = {}
+    for seat = 2, 4 do
+        local color = a.ns.tablekit.SeatColor(t, seat)
+        colors[a.ns.tables.BotName(t, seat)] = string.format("%02x%02x%02x", math.floor(color[1] * 255 + 0.5),
+            math.floor(color[2] * 255 + 0.5), math.floor(color[3] * 255 + 0.5))
+    end
+    local spoken, thoughts = 0, 0
+    for _, line in ipairs(lines) do
+        local hex, who = line:match("^|cff(%x%x%x%x%x%x)([^|]-)|r: ")
+        if who then
+            spoken = spoken + 1
+            Check(colors[who], "someone other than a Jester talked: " .. line)
+            Check(hex == colors[who], who .. " isn't in their nameplate's colour: " .. line)
+        else
+            local inner, name = line:match("^|cff9d9d9d|cff(%x%x%x%x%x%x)([^|]-)|r|cff9d9d9d ")
+            Check(name and colors[name] == inner, "a line that's neither a Jester talking nor a Jester's thought, its name "
+                .. "in colour: " .. line)
+            thoughts = thoughts + 1
+        end
+        Check(not line:find("[{}]"), "a line still has a blank in it: " .. line)
+    end
+    Check(spoken > 0, "no Jester said a word")
+    a.ns.chatter.Think(t, "Jinx", 0)
+    Run(0.5)
+    local inner, name = lines[#lines]:match("^|cff9d9d9d|cff(%x%x%x%x%x%x)([^|]-)|r|cff9d9d9d ")
+    Check(name == "Jinx" and inner == colors.Jinx, "a thought's name isn't in the Jester's colour: " .. lines[#lines])
+    Check(not ChatterSent(a, sent), "chatter went out over the network")
+    a.ns.SetGameOption("hearts", "chatter", false)
+    local before = #lines
+    for _ = 1, 3 do
+        a.ns.chatter.Moment(t, "moon", mine, 3)
+        Run(8)
+    end
+    Check(#lines == before, "the Jesters talked with chatter switched off")
+    a.ns.SetGameOption("hearts", "chatter", true)
+end)
+
+Test("Jester chatter: nothing at a guild table, and a long think at practice gets a nudge", function()
+    local a, b = Pair()
+    a.ns.tables.Create("hearts", true, true)
+    Run(2)
+    local t = a.ns.tables.Mine()
+    for seat = 2, 4 do t.seats[seat] = a.ns.tables.BOT end
+    local sent = #a.sent
+    for _ = 1, 3 do
+        a.ns.chatter.Moment(t, "moon", a.ns.tables.SeatOf(t, a.ns.player), 3)
+        Run(8)
+    end
+    for _, line in ipairs(a.ns.chat.Lines("table")) do
+        Check(not line:find("Jester") and not line:find("Jinx") and not line:find("Jangles"), "a Jester chattered at a guild table: "
+            .. line)
+    end
+    Check(not ChatterSent(a, sent), "chatter went out from a guild table")
+    for seat = 2, 4 do t.seats[seat] = nil end
+    a.ns.tables.Leave()
+    Run(2)
+    a.ns.tables.CreatePractice("chess", "easy")
+    for _ = 1, 30 do
+        if a.ns.match.MyMove() then break end
+        Run(1)
+    end
+    Check(a.ns.match.MyMove(), "never came to be my move")
+    Run(90)
+    local nudged = false
+    for _, line in ipairs(a.ns.chat.Lines("table")) do
+        for _, text in ipairs(a.ns.chatterLines.people.Jester.think) do
+            local plain = text:gsub("{you}", a.ns.FirstName(a.ns.player))
+            if line:find(plain, 1, true) then nudged = true end
+        end
+    end
+    Check(nudged, "a long think got no nudge")
+end)
+
+Test("Jester chatter: each pool's lines all come round before any repeats, and every line reads clean", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    local ch = a.ns.chatter
+    local pool = { "a", "b", "c", "d", "e" }
+    local count, last = {}, nil
+    for _ = 1, 15 do
+        local line = ch.Draw("test", pool)
+        Check(line ~= last, "the same line twice in a row: " .. line)
+        count[line] = (count[line] or 0) + 1
+        last = line
+        local total = 0
+        for _, n in pairs(count) do total = total + n end
+        if total == 5 then
+            for _, word in ipairs(pool) do Check(count[word] == 1, "a line came round twice before the rest: " .. word) end
+        end
+    end
+    for _, word in ipairs(pool) do Check(count[word] == 3, word .. " came round " .. tostring(count[word]) .. " times in 15") end
+
+    local lines = a.ns.chatterLines
+    local POOLS = { "start", "win", "youwin", "otherwin", "teamwin", "draw", "idle", "think", "good", "praise", "other",
+        "oops", "tease", "jab", "reply", "thought" }
+    local BANNED = { "horde", "alliance", "azeroth", "murloc", "peon", "footman", "money", "cash", "casino", "wager",
+        "dollar", "gold", "%$" }
+    local function Clean(where, text)
+        local filled = text:gsub("{me}", "Jinx"):gsub("{name}", "Jangles"):gsub("{you}", "Mali")
+        Check(not filled:find("[{}]"), where .. ": a blank that never fills: " .. text)
+        Check(#filled <= a.ns.chat.MAX_BYTES, where .. ": longer than a chat line: " .. text)
+        for _, word in ipairs(BANNED) do Check(not filled:lower():find(word), where .. ": says '" .. word .. "': " .. text) end
+    end
+    local total = 0
+    for name, person in pairs(lines.people) do
+        for _, key in ipairs(POOLS) do
+            Check(person[key] and #person[key] >= 3, name .. " has too few " .. key .. " lines")
+            for _, text in ipairs(person[key] or {}) do
+                Clean(name .. "." .. key, text)
+                total = total + 1
+            end
+        end
+        for _, text in ipairs(person.thought) do Check(text:find("{me}", 1, true), name .. "'s thought doesn't say who: " .. text) end
+    end
+    for kind, moment in pairs(lines.moments) do
+        for _, side in ipairs({ "mine", "yours", "theirs" }) do
+            Check(moment[side] and #moment[side] >= 1, kind .. " has no " .. side .. " lines")
+            for _, text in ipairs(moment[side] or {}) do
+                Clean(kind .. "." .. side, text)
+                total = total + 1
+            end
+        end
+    end
+    Check(total >= 600, "only " .. total .. " lines in all")
+    for _, file in ipairs({ "HeartsBoard", "SpadesBoard", "ThirtyOneBoard", "HoldemBoard", "ChessBoard", "DartsBoard",
+        "PoolBoard" }) do
+        local source = io.open(ROOT .. "games/" .. file .. ".lua"):read("a")
+        local found = 0
+        for kind in source:gmatch('ns%.chatter%.Moment%([^,]+, "([%w_]+)"') do
+            found = found + 1
+            Check(lines.moments[kind], file .. " raises a moment with no lines: " .. kind)
+        end
+        Check(found > 0, file .. " raises no moments")
+    end
+    for id, game in pairs(a.ns.games) do
+        Check(a.ns.GameOption(id, "chatter") == true, id .. " has no chatter option, or it starts off")
+        for _, name in ipairs(game.botNames or {}) do Check(lines.people[name], "no lines for " .. name) end
+    end
 end)
 
 Test("only the allowed globals are created", function()

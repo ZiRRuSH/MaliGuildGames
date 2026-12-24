@@ -25,6 +25,11 @@ function ns.GameMode(gameId, mode)
             return mode, entry[2]
         end
     end
+    for _, entry in ipairs(game.modes) do
+        if entry[1] == game.defaultMode then
+            return entry[1], entry[2]
+        end
+    end
     return game.modes[1][1], game.modes[1][2]
 end
 
@@ -97,14 +102,20 @@ function ns.EncodeTableRules(gameId, rules)
     return table.concat(parts, ",")
 end
 
+-- Whether a table rule means anything in a mode (a 9-ball rule at an 8-ball table doesn't).
+function ns.RuleApplies(rule, mode)
+    return not rule.modes or not mode or rule.modes[mode] == true
+end
+
 -- The rules that differ from the default, for the table and game windows: "Aim: Easy · No round limit".
-function ns.TableRulesLabel(gameId, text)
+function ns.TableRulesLabel(gameId, text, mode)
     local game = ns.games[gameId]
     local rules = ns.TableRules(gameId, text)
     local parts = {}
     for _, rule in ipairs(game and game.tableRules or {}) do
         local value = rules[rule.key]
-        if value ~= rule.default then
+        local covered = rule.impliedBy and rules[rule.impliedBy]
+        if value ~= rule.default and ns.RuleApplies(rule, mode) and not covered then
             if rule.choices then
                 for _, choice in ipairs(rule.choices) do
                     if choice[1] == value then parts[#parts + 1] = rule.short .. ": " .. choice[2] end

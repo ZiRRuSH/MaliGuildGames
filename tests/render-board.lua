@@ -28,6 +28,10 @@ end
 frameMethods.SetDrawLayer = function(self, layer, sub) self.layer, self.sub = layer, sub or 0 end
 frameMethods.SetBlendMode = function(self, mode) self.blend = mode end
 frameMethods.SetWordWrap = function(self, on) self.wrap = on end
+frameMethods.GetStringWidth = function(self)
+    local plain = (self.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "  ")
+    return #plain * (self.fontHeight or 12) * 0.55
+end
 frameMethods.SetRotation = function(self, angle) self.rotation = angle end
 frameMethods.GetTexCoord = function(self)
     local c = self.coords or { 0, 1, 0, 1 }
@@ -44,8 +48,8 @@ a:Login()
 Run(3)
 math.randomseed(SEED)
 a.ns.tables.CreatePractice("holdem", "normal", "cash", { chips = "1000", blinds = "10" }, BOTS)
-a.ns.SetGameOption("holdem", "deck", DECK)
-a.ns.SetGameOption("holdem", "felt", FELT)
+if DECK ~= "default" then a.ns.SetGameOption("holdem", "deck", DECK) end
+if FELT ~= "default" then a.ns.SetGameOption("holdem", "felt", FELT) end
 a.ns.SetGameOption("holdem", "log", LETTERING == "log")
 local board = a.env.MaliGuildGamesGameholdem.board
 local H = a.ns.games.holdem
@@ -68,14 +72,36 @@ for _ = 1, 4000 do
     Run(0.25)
 end
 Run(1.2)
+if os.getenv("WINDOW") then
+    local window = a.env.MaliGuildGamesGameholdem
+    local w, h = os.getenv("WINDOW"):match("(%d+)x(%d+)")
+    window:SetSize(tonumber(w), tonumber(h))
+    window.grip.scripts.OnMouseUp(window.grip)
+    if os.getenv("CHAT") == "1" then
+        for _, line in ipairs({ "|cfff58cbaJinx|r: gl hf", "|cff40c7ebJangles|r: that was a sneaky move",
+            "|cff9482c9Mali|r: brb, grabbing a snack", "|cffabd473Jester|r: Nice hand!", "|cfff58cbaJinx|r: I swear I had it",
+            "|cff9482c9Mali|r: sure you did lol" }) do
+            window.chat:AddMessage(line)
+        end
+    end
+    RENDER_ROOT = window
+end
 
 local rects = {}
+local top = RENDER_ROOT or board
+-- Sizes and offsets are in each frame's own scale; the dump is in the top frame's.
+local function Scale(f)
+    if not f or f == top then return 1 end
+    if f.kind == "Texture" or f.kind == "FontString" then return Scale(f.parent) end
+    return (f.scale or 1) * Scale(f.parent)
+end
 local function Rect(f)
-    if f == board then return 0, 0, board.w, board.h end
+    if f == top then return 0, 0, top.w, top.h end
     if rects[f] then return table.unpack(rects[f]) end
     local parent = f.parent
     local L, R, T, B, CXp, CYp
-    local w, h = f.w, f.h
+    local k = Scale(f)
+    local w, h = f.w and f.w * k, f.h and f.h * k
     for _, p in ipairs(f.points or {}) do
         local point, rel, relPoint, x, y = p[1], parent, nil, 0, 0
         if point == "ALL" then
@@ -93,7 +119,7 @@ local function Rect(f)
             local l, t, r, b = Rect(rel)
             local ax = relPoint:find("LEFT") and l or (relPoint:find("RIGHT") and r or (l + r) / 2)
             local ay = relPoint:find("TOP") and t or (relPoint:find("BOTTOM") and b or (t + b) / 2)
-            ax, ay = ax + x, ay - y
+            ax, ay = ax + x * k, ay - y * k
             if point:find("LEFT") then L = ax elseif point:find("RIGHT") then R = ax else CXp = ax end
             if point:find("TOP") then T = ay elseif point:find("BOTTOM") then B = ay else CYp = ay end
         end
@@ -109,7 +135,7 @@ end
 local function Under(f)
     local node = f
     while node do
-        if node == board then return true end
+        if node == top then return true end
         node = node.parent
     end
 end
@@ -132,12 +158,13 @@ for _, f in ipairs(a.frames) do
     if (f.kind == "Texture" or f.kind == "FontString") and Under(f) and a:Visible(f) then
         local l, t, r, b = Rect(f)
         local fields = { f.kind, l, t, r, b, Level(f), LAYERS[f.layer] or 3, f.sub or 0, f.order or 0, Alpha(f) }
+        local k = Scale(f)
         if f.kind == "Texture" then
             local c = f.coords or { 0, 1, 0, 1 }
             local col = f.color
             local v = f.vertex or { 1, 1, 1, 1 }
-            fields[#fields + 1] = f.texture or ""
-            fields[#fields + 1] = table.concat({ c[1], c[2], c[3], c[4] }, ",")
+            fields[#fields + 1] = type(f.texture) == "string" and f.texture or ""
+            fields[#fields + 1] = table.concat(c, ",")
             fields[#fields + 1] = col and table.concat({ col[1], col[2], col[3], col[4] or 1 }, ",") or ""
             fields[#fields + 1] = table.concat({ v[1] or 1, v[2] or 1, v[3] or 1, v[4] or 1 }, ",")
             fields[#fields + 1] = f.blend or ""
@@ -145,12 +172,12 @@ for _, f in ipairs(a.frames) do
             fields[#fields + 1] = f.masks and f.masks[1] and f.masks[1].texture or ""
         else
             local tc = f.textColor or { 1, 1, 1 }
-            fields[#fields + 1] = (f.text or ""):gsub("|", "!")
-            fields[#fields + 1] = f.fontHeight or 12
+            fields[#fields + 1] = (f.text or ""):gsub("|", "\1")
+            fields[#fields + 1] = (f.fontHeight or 12) * k
             fields[#fields + 1] = f.template or ""
             fields[#fields + 1] = f.justifyH or "LEFT"
             fields[#fields + 1] = table.concat({ tc[1], tc[2], tc[3] }, ",")
-            fields[#fields + 1] = f.w and 1 or 0
+            fields[#fields + 1] = f.w and (f.wrap == false and 2 or 1) or 0
             fields[#fields + 1] = f.points and f.points[1] and tostring(f.points[1][1]) or "CENTER"
             fields[#fields + 1] = f.font or ""
             fields[#fields + 1] = f.fontFlags or ""
@@ -160,15 +187,27 @@ for _, f in ipairs(a.frames) do
     end
 end
 for _, f in ipairs(a.frames) do
-    if (f.kind == "Button") and Under(f) and a:Visible(f) and f.text and f.text ~= "" then
+    if (f.kind == "Button") and Under(f) and a:Visible(f) and type(f.text) == "string" and f.text ~= "" then
         local l, t, r, b = Rect(f)
         out:write(table.concat({ "FontString", l, t, r, b, Level(f) + 1, 4, 7, 99999, f.enabled == false and 0.5 or 1,
             f.text, 12, "GameFontHighlight", "CENTER", "1,1,1", 1, "CENTER", "", "" }, "|"), "\n")
     end
 end
-out:write("BOARD|", board.w, "|", board.h, "\n")
+for _, f in ipairs(a.frames) do
+    if f.kind == "ScrollingMessageFrame" and Under(f) and a:Visible(f) and f.lines then
+        local l, t, r, b = Rect(f.box or f)
+        local y = b - 16
+        for i = #f.lines, 1, -1 do
+            if y < t then break end
+            out:write(table.concat({ "FontString", l, y, r, y + 15, Level(f) + 1, 4, 7, 99999, 1,
+                (f.lines[i]:gsub("|", "\1")), 12, "ChatFontNormal", "LEFT", "1,1,1", 1, "LEFT", "", "" }, "|"), "\n")
+            y = y - 16
+        end
+    end
+end
+out:write("BOARD|", top.w, "|", RENDER_HEIGHT or top.h, "\n")
 local match = a.ns.match.Current()
-out:write("STATE|", H.Save(match.state), "\n")
+if match then out:write("STATE|", H.Save(match.state), "\n") end
 out:close()
 ]==]
 tail = tail:gsub("SEED", tostring(seed)):gsub("BOTS", tostring(bots)):gsub("DECK", '"' .. deck .. '"')

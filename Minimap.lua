@@ -41,8 +41,12 @@ local function Tooltip(self)
         if t.state == "open" then open = open + 1 end
     end
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:SetText("Mali Guild Games")
-    GameTooltip:AddLine(online .. " guildmates online with the addon, " .. open .. " open tables", 1, 1, 1)
+    GameTooltip:SetText(ns.TITLE)
+    if online == 0 then
+        GameTooltip:AddLine("Nobody else online", 0.62, 0.62, 0.62)
+    else
+        GameTooltip:AddLine(online .. " online · " .. (open == 0 and "no" or open) .. (open == 1 and " open table" or " open tables"), 1, 1, 1)
+    end
     if T.Incoming() then
         GameTooltip:AddLine(T.Incoming().from .. " invited you to a table", 0.45, 0.87, 0.47)
     end
@@ -50,8 +54,8 @@ local function Tooltip(self)
         GameTooltip:AddLine("New lobby chat", 1, 0.82, 0.3)
     end
     local here = T.Where(ns.player)
-    local back = ns.match.Current() and "your game" or (here and "your table") or "the lobby"
-    GameTooltip:AddLine("Left-click: lobby.  Right-click: " .. back .. ".  Drag to move.", 0.62, 0.62, 0.62)
+    local back = (here and ns.match.Current() and "your game") or (here and "your table")
+    GameTooltip:AddLine("Click: lobby" .. (back and ("  ·  Right-click: " .. back) or ""), 0.62, 0.62, 0.62)
     GameTooltip:Show()
 end
 
@@ -98,16 +102,8 @@ end
 -- Right-click takes you back to what you're doing: your game, else your
 -- table, else it works like a left-click.
 function ns.MinimapClick(mouse)
-    if mouse == "RightButton" then
-        local here = T.Where(ns.player)
-        if ns.match.Current() and here then
-            ns.ShowGame()
-            if ns.GameWindow() then ns.ui.Front(ns.GameWindow()) end
-            return
-        elseif here then
-            ns.ShowTable(here)
-            return
-        end
+    if mouse == "RightButton" and ns.BackToTable() then
+        return
     end
     ns.ToggleLobby()
 end

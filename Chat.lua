@@ -36,11 +36,18 @@ end
 
 chat.Ignored = Ignored
 
-local function ColorName(name)
-    local r, g, b = ns.ClassColor(name)
+-- A name in its class colour, or in the color given (a Jester's own).
+local function ColorName(name, color)
+    local r, g, b
+    if color then
+        r, g, b = color[1], color[2], color[3]
+    else
+        r, g, b = ns.ClassColor(name)
+    end
     return string.format("|cff%02x%02x%02x%s|r", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5),
         math.floor(b * 255 + 0.5), name)
 end
+chat.ColorName = ColorName
 
 local function Add(scope, line)
     local lines = history[scope]
@@ -51,8 +58,8 @@ local function Add(scope, line)
     ns.Notify("CHAT", scope, line)
 end
 
-local function Say(scope, name, text)
-    Add(scope, ColorName(name) .. ": " .. text)
+local function Say(scope, name, text, color)
+    Add(scope, ColorName(name, color) .. ": " .. text)
 end
 
 local function Notice(scope, text)
@@ -61,6 +68,30 @@ end
 
 function chat.Notice(scope, text)
     Notice(scope, text)
+end
+
+-- Testing only: the people at your table chat for a while, in your own log
+-- and nowhere else, to see how the chat looks once it fills and scrolls.
+local FILLER = {
+    "gl hf", "that was a sneaky move", "brb, grabbing a snack", "ok I see what you did there", "lol",
+    "no way that just happened", "rematch after this one?", "nice",
+    "I swear I had a plan three moves ago, and then the plan had other plans, and now here we are",
+    "who taught you to play like that", "one more and then I really have to go turn in some quests",
+}
+local LONG = "Honest question for the table: does anyone actually plan these out, or are we all just playing "
+    .. "the prettiest card and acting like it was the plan all along? Asking for a friend. The friend is me."
+
+function chat.Fill(names, count, scope)
+    if scope == "table" then Notice("table", names[#names] .. " joined the table.") end
+    for i = 1, count do
+        local text = i % 9 == 0 and LONG or FILLER[(i - 1) % #FILLER + 1]
+        Say(scope, names[(i - 1) % #names + 1], text)
+    end
+end
+
+-- A line from a made-up player or a Jester, in your own log and nowhere else.
+function chat.Pretend(scope, name, text, color)
+    Say(scope, name, text, color)
 end
 
 local function CurrentTable()
@@ -84,26 +115,37 @@ function chat.Send(scope, text)
         if not t then
             return false
         end
-        ns.net.ToTable(t, "TCHAT", { t.id, ns.net.NewId() }, Sent, options)
+        -- Table chat goes only to the people at the table; at a practice table
+        -- there's no one, so it stays on your screen.
+        if not t.practice then
+            ns.net.ToSeated(t, "TCHAT", { t.id, ns.net.NewId() }, Sent, options)
+        end
     else
         ns.net.ToGuild("CHAT", { ns.net.NewId() }, Sent, options)
+        if ns.PretendGuild() then ns.PretendReply() end
     end
     Say(scope, ns.player, text)
     return true
+end
+
+-- A lobby line from someone else, however it arrived.
+function chat.Hear(sender, text)
+    Say("lobby", sender, text)
+    ns.Notify("LOBBYCHAT", sender, ColorName(sender) .. ": " .. text)
 end
 
 local function Join(...)
     return table.concat({ ... }, ":")
 end
 
-comm.On("CHAT", function(sender, _, _, messageId, ...)
-    if Ignored(sender) or not ns.net.FirstTime(sender, "c" .. tostring(messageId)) then
+comm.On("CHAT", function(sender, channel, _, messageId, ...)
+    if Ignored(sender) or (channel ~= "GUILD" and not ns.IsGuildmate(sender))
+        or not ns.net.FirstTime(sender, "c" .. tostring(messageId)) then
         return
     end
     local text = Clean(Join(...))
     if text ~= "" then
-        Say("lobby", sender, text)
-        ns.Notify("LOBBYCHAT", sender, ColorName(sender) .. ": " .. text)
+        chat.Hear(sender, text)
     end
 end)
 

@@ -1,19 +1,26 @@
 local addonName, ns = ...
 local style, parts, T = ns.style, ns.parts, ns.tables
 
--- Each game gets its own window, sized by its board. Dragging the grip
--- scales the board rather than rearranging it, so any game can use it.
-local HEADER, FOOTER, SIDES = 48, 78, 28
+-- Each game gets its own window, sized by its board and laid out by
+-- FullWindow. Dragging the grip scales the board rather than rearranging it.
 local MIN_SCALE, MAX_SCALE = 0.6, 2.5
-local CHAT_HEIGHT = 124
 
 local windows = {}
+local lobbyAside = false
 
 -- The gear menu is built from the options a game declares: a checkbox for
 -- each on/off option, a dropdown for each choice.
+-- The game's own options, then the sound ones together at the bottom. An option
+-- with "look" shows only under that look; "divider" starts a new group.
 local function OptionsMenu(window, gear, game)
     local menu = parts.Menu(window, gear)
-    for _, option in ipairs(game.options) do
+    local function Add(option)
+        local when = option.look and function() return ns.GameOption(game.id, "look") == option.look end
+        if option.divider then menu:AddDivider() end
+        local function Set(value)
+            ns.SetGameOption(game.id, option.key, value)
+            menu:Refresh()
+        end
         if option.choices then
             menu:AddDropdown(option.label,
                 function()
@@ -23,15 +30,19 @@ local function OptionsMenu(window, gear, game)
                     end
                     return list
                 end,
-                function() return ns.GameOption(game.id, option.key) end,
-                function(value) ns.SetGameOption(game.id, option.key, value) end)
+                function() return ns.GameOption(game.id, option.key) end, Set, when)
         else
-            menu:AddCheck(option.label,
-                function() return ns.GameOption(game.id, option.key) end,
-                function(on) ns.SetGameOption(game.id, option.key, on) end)
+            menu:AddCheck(option.label, function() return ns.GameOption(game.id, option.key) end, Set, when)
         end
     end
+    local BOTTOM = { voices = true, chatter = true }
+    for _, option in ipairs(game.options) do
+        if not BOTTOM[option.key] then Add(option) end
+    end
     menu:AddDivider()
+    for _, option in ipairs(game.options) do
+        if BOTTOM[option.key] then Add(option) end
+    end
     menu.sounds = menu:AddCheck("Game sounds", ns.SoundsOn, ns.SetSoundsOn)
     menu:AddButton("Flavor...", parts.OpenFlavor)
     menu:Finish()
@@ -55,6 +66,7 @@ local function RulesPanel(window, game)
     content:SetSize(252, 10)
     scroll:SetScrollChild(content)
     local y = 0
+    panel.buttons = {}
     for _, section in ipairs(game.rules) do
         local heading = parts.Text(content, "GameFontNormalSmall")
         heading:SetPoint("TOPLEFT", 0, -y)
@@ -64,7 +76,34 @@ local function RulesPanel(window, game)
         body:SetWidth(252)
         body:SetJustifyH("LEFT")
         body:SetText(section[2])
-        y = y + 16 + math.max(14, body:GetStringHeight() or 14) + 14
+        y = y + 16 + math.max(14, body:GetStringHeight() or 14)
+        local action = section.button
+        if action then
+            local button = ns.tablekit.Action(content, action.text, 180, 24, ns.tablekit.MALI)
+            button:SetPoint("TOPLEFT", 0, -y - 8)
+            button:SetScript("OnClick", action.run)
+            button.note = parts.Text(content, "GameFontDisableSmall")
+            button.note:SetPoint("TOPLEFT", 0, -y - 38)
+            button.note:SetWidth(252)
+            button.note:SetJustifyH("LEFT")
+            function button.Paint()
+                local wait = action.wait and action.wait()
+                button:SetEnabled(not wait)
+                button.note:SetText(wait or action.note or "")
+            end
+            panel.buttons[#panel.buttons + 1] = button
+            y = y + 52
+        end
+        y = y + 14
+    end
+    local function Paint()
+        for _, button in ipairs(panel.buttons) do button.Paint() end
+    end
+    panel:SetScript("OnShow", Paint)
+    if #panel.buttons > 0 then
+        ns.Listen("MATCH", function()
+            if panel:IsShown() then Paint() end
+        end)
     end
     content:SetHeight(y)
     scroll:EnableMouseWheel(true)
@@ -79,16 +118,6 @@ end
 local current
 local lastGame
 
-local function Fit(window, final)
-    local board = window.board
-    local width = window:GetWidth() - SIDES
-    local height = window:GetHeight() - HEADER - FOOTER - window.chatSpace
-    board:SetScale(math.max(0.1, math.min(width / board.width, height / board.height)))
-    if final then
-        style.Resnap()
-    end
-end
-
 local function Place(window, game)
     local saved = ns.charDB and ns.charDB.gamePoints and ns.charDB.gamePoints[game.id]
     window:ClearAllPoints()
@@ -100,6 +129,18 @@ local function Place(window, game)
     else
         window:SetPoint("CENTER")
     end
+end
+
+-- Resign (or Leave) asks once: the first click turns it into a question for a
+-- few seconds, and only a second click in that time goes through.
+local CONFIRM = 3
+
+local function PaintResign(window)
+    local button = window.resign
+    local verb = window.resignLeaves and "Leave" or "Resign"
+    if button.asking and GetTime() >= button.asking then button.asking = nil end
+    button:SetText(button.asking and ("Really " .. verb:lower() .. "?") or verb)
+    button:SetWidth(button.asking and (window.resignLeaves and 104 or 112) or 76)
 end
 
 local function GameWindow(game)
@@ -114,24 +155,15 @@ local function GameWindow(game)
         ns.charDB.gamePoints = ns.charDB.gamePoints or {}
         ns.charDB.gamePoints[game.id] = { point, relative, x, y }
     end)
-    window.chatSpace = CHAT_HEIGHT
     window.stage = CreateFrame("Frame", nil, window)
-    window.stage:SetPoint("TOPLEFT", SIDES / 2, -HEADER)
-    window.stage:SetPoint("BOTTOMRIGHT", -SIDES / 2, FOOTER + CHAT_HEIGHT)
     window.board = game.Board(window.stage)
-    window.board:SetPoint("CENTER")
 
     -- Table chat, the same conversation as in the table window.
     window.chatPanel = CreateFrame("Frame", nil, window)
-    window.chatPanel:SetPoint("BOTTOMLEFT", 14, FOOTER + 32)
-    window.chatPanel:SetPoint("TOPRIGHT", window, "BOTTOMRIGHT", -14, FOOTER + CHAT_HEIGHT - 4)
-    style.Panel(window.chatPanel, 0.4)
     window.chat = parts.ChatLog(window.chatPanel)
     window.chat:SetPoint("TOPLEFT", 8, -6)
     window.chat:SetPoint("BOTTOMRIGHT", -8, 6)
     window.chatInput = parts.ChatInput(window, function(text) return ns.chat.Send("table", text) end)
-    window.chatInput:SetPoint("BOTTOMLEFT", 14, FOOTER + 2)
-    window.chatInput:SetPoint("BOTTOMRIGHT", -14, FOOTER + 2)
 
     window.watching = CreateFrame("Frame", nil, window)
     window.watching:SetSize(40, 22)
@@ -186,14 +218,29 @@ local function GameWindow(game)
     end
 
     window.status = parts.Text(window, "GameFontHighlight")
-    window.status:SetPoint("BOTTOMLEFT", 18, 44)
-    window.status:SetPoint("RIGHT", window, "RIGHT", -18, 0)
-    window.resign = parts.Button(window, "Resign", 90)
-    window.resign:SetPoint("BOTTOMLEFT", 14, 12)
-    window.resign:SetScript("OnClick", function() ns.match.Resign() end)
-    window.rematch = parts.Button(window, "Rematch", 90)
-    window.rematch:SetPoint("BOTTOMLEFT", 14, 12)
-    style.SetButtonActive(window.rematch, true)
+    local kit = ns.tablekit
+    window.resign = kit.Action(window, "Resign", 76, 24, kit.STOP)
+    -- In a game that plays on without you, leaving a guild table is the way out.
+    window.resign:SetScript("OnClick", function(self)
+        if not (self.asking and GetTime() < self.asking) then
+            self.asking = GetTime() + CONFIRM
+            PaintResign(window)
+            window.layout:PlaceActions()
+            C_Timer.After(CONFIRM, function()
+                PaintResign(window)
+                window.layout:PlaceActions()
+            end)
+            return
+        end
+        self.asking = nil
+        local t = T.Where(ns.player)
+        if window.resignLeaves and t and not t.practice then
+            T.Leave()
+        else
+            ns.match.Resign()
+        end
+    end)
+    window.rematch = kit.Action(window, "Rematch", 84, 24, kit.GO)
     window.rematch:SetScript("OnClick", function() T.Start() end)
     window.rematch:SetMotionScriptsWhileDisabled(true)
     window.rematch:HookScript("OnEnter", function(self)
@@ -202,22 +249,15 @@ local function GameWindow(game)
         end
     end)
     window.rematch:HookScript("OnLeave", function() GameTooltip:Hide() end)
-    window.offer = parts.Button(window, "Offer draw", 100)
-    window.offer:SetPoint("LEFT", window.resign, "RIGHT", 8, 0)
+    window.offer = kit.Action(window, "Offer draw", 92, 24)
     window.offer:SetScript("OnClick", function() ns.match.OfferDraw() end)
-    window.accept = parts.Button(window, "Accept draw", 110)
-    window.accept:SetPoint("BOTTOMLEFT", 14, 12)
-    style.SetButtonActive(window.accept, true)
+    window.accept = kit.Action(window, "Accept draw", 100, 24, kit.GO)
     window.accept:SetScript("OnClick", function() ns.match.AnswerDraw(true) end)
-    window.decline = parts.Button(window, "Decline", 90)
-    window.decline:SetPoint("LEFT", window.accept, "RIGHT", 8, 0)
+    window.decline = kit.Action(window, "Decline", 76, 24)
     window.decline:SetScript("OnClick", function() ns.match.AnswerDraw(false) end)
-    window.stop = parts.Button(window, "Stop watching", 120)
-    window.stop:SetPoint("BOTTOMLEFT", 14, 12)
-    style.SetButtonDanger(window.stop, true)
+    window.stop = kit.Action(window, "Stop watching", 112, 24, kit.STOP)
     window.stop:SetScript("OnClick", function() T.Leave() end)
-    window.ask = parts.Button(window, "Ask for rematch", 130)
-    window.ask:SetPoint("BOTTOMLEFT", 14, 12)
+    window.ask = kit.Action(window, "Ask for rematch", 124, 24, kit.MALI)
     window.ask:SetScript("OnClick", function() ns.match.AskRematch() end)
     local clock = 0
     window:HookScript("OnUpdate", function(self, delta)
@@ -228,22 +268,23 @@ local function GameWindow(game)
         self.rematch:SetAlpha(0.55 + 0.45 * math.abs(math.sin(clock * 3)))
     end)
 
-    local naturalWidth = window.board.width + SIDES
-    local naturalHeight = window.board.height + HEADER + FOOTER + CHAT_HEIGHT
+    local layout = ns.fullwindow.Arrange(window, MIN_SCALE, MAX_SCALE)
+    window.layout = layout
+    local naturalWidth, naturalHeight = layout:Natural()
     window:SetSize(naturalWidth, naturalHeight)
-    window.heights = function(space)
-        local fixed = HEADER + FOOTER + space
-        return math.floor(window.board.height * MIN_SCALE + fixed), math.floor(window.board.height * MAX_SCALE + fixed)
-    end
-    local low, high = window.heights(CHAT_HEIGHT)
+    local low, high = layout:Heights()
     parts.Resizable(window, "game-" .. game.id, {
         math.floor(naturalWidth * MIN_SCALE), low, math.floor(naturalWidth * MAX_SCALE), high,
-    }, function(final) Fit(window, final) end)
+    }, function(final) layout:Fit(final) end)
     window:HookScript("OnShow", function()
-        Fit(window, true)
-        -- While the board is up, the table window steps aside.
+        layout:Fit(true)
+        -- While the board is up, the table and the lobby step aside.
         if ns.tableWindow and ns.tableWindow:IsShown() then
             ns.tableWindow:Hide()
+        end
+        if ns.lobbyWindow and ns.lobbyWindow:IsShown() then
+            ns.lobbyWindow:Hide()
+            lobbyAside = true
         end
     end)
     window:HookScript("OnHide", function()
@@ -259,32 +300,13 @@ local function GameWindow(game)
     return window
 end
 
--- Practice tables have nobody to talk to, so the chat folds away and the
--- window gives its height back.
-local function SetChat(window, shown)
-    local space = shown and CHAT_HEIGHT or 0
-    if window.chatSpace == space then
-        return
-    end
-    local change = space - window.chatSpace
-    window.chatSpace = space
-    window.chatPanel:SetShown(shown)
-    window.chatInput:SetShown(shown)
-    if not shown then
-        window.chatInput:ClearFocus()
-    end
-    window.stage:SetPoint("BOTTOMRIGHT", -SIDES / 2, FOOTER + space)
-    window.bounds[2], window.bounds[4] = window.heights(space)
-    window:SetHeight(window:GetHeight() + change)
-    window:ApplyBounds()
-    Fit(window, true)
-end
-
-local function Names(t)
+local function Names(t, state)
     local names = {}
     for index, seated in ipairs(t.seats) do
         if seated then
             names[#names + 1] = T.IsBot(seated) and T.BotName(t, index) or ns.FirstName(seated)
+        elseif state and state.jester and state.jester[index] then
+            names[#names + 1] = T.BotName(t, index)
         elseif #t.seats == 2 then
             names[#names + 1] = "?"
         end
@@ -292,7 +314,16 @@ local function Names(t)
     return table.concat(names, #names > 2 and ", " or " vs ")
 end
 
+-- The lobby comes back once you've left the table, if a game put it away.
+local function ReturnLobby()
+    if lobbyAside and not T.Where(ns.player) then
+        lobbyAside = false
+        if ns.lobbyWindow and not ns.lobbyWindow:IsShown() then ns.ToggleLobby() end
+    end
+end
+
 local function Refresh()
+    ReturnLobby()
     local match = ns.match.Current()
     local t = match and T.Get(match.tableId)
     -- A finished game whose table has lost a player is over for good: back to the table.
@@ -311,8 +342,7 @@ local function Refresh()
     local canPlay = seat ~= nil and not match.result and game.Turn(match.state) == seat
     local _, role = T.Where(ns.player)
     local watcher = role == "watch"
-    style.SetText(window.title, ns.GameLabel(game.id, t.mode) .. ": " .. Names(t) .. (watcher and "  |cff9d9d9d(watching)|r" or ""))
-    SetChat(window, not t.practice)
+    style.SetText(window.title, ns.GameLabel(game.id, t.mode) .. ": " .. Names(t, match.state) .. (watcher and "  |cff9d9d9d(watching)|r" or ""))
     window.watching:SetShown(t.watch and true or false)
     window.watching.total = t.watcherCount or 0
     window.watching.count:SetText(tostring(window.watching.total))
@@ -328,11 +358,19 @@ local function Refresh()
     end
     window.stop:SetShown(watcher)
     window.board:Update(match.state, seat, canPlay, match.result)
-    window.status:SetText(ns.MatchStatus(t, match, T.Mine() == t))
+    -- While the board is still showing the last move, the game isn't over yet on screen.
+    local showing = match.result and game.Hold and window.board:Busy()
+    local result = not showing and match.result or nil
+    if not showing then window.status:SetText(ns.MatchStatus(t, match, T.Mine() == t)) end
     local hosting = T.Mine() == t
     local playing = seat ~= nil and not match.result
     local offered = playing and match.drawOffer ~= nil
+    -- Out of a game that plays on without you, the way out is to leave the table.
+    local out = playing and game.Out and game.Out(match.state, seat)
     window.resign:SetShown(playing and not offered)
+    window.resignLeaves = (game.resignLeaves or out) and not t.practice
+    if not window.resign:IsShown() then window.resign.asking = nil end
+    PaintResign(window)
     window.offer:SetShown(playing and not offered and game.drawOffers and true or false)
     window.offer:SetEnabled(not match.offered)
     window.offer:SetText(match.drawNote and "Declined" or (match.offered and "Draw offered" or "Offer draw"))
@@ -342,15 +380,17 @@ local function Refresh()
         window.status:SetText(match.drawOffer.from .. " offers a draw.")
     end
     -- The host always sees Rematch after a game; it waits, greyed out, for a full table.
-    window.rematch:SetShown(hosting and match.result ~= nil)
+    window.rematch:SetShown(hosting and result ~= nil)
     window.rematch:SetEnabled(T.Ready(t))
     window.wanted = hosting and match.wanted and T.Ready(t) or false
     if not window.wanted then
         window.rematch:SetAlpha(1)
     end
-    window.ask:SetShown(not hosting and seat ~= nil and match.result ~= nil)
+    window.ask:SetShown(not hosting and seat ~= nil and result ~= nil)
     window.ask:SetEnabled(not match.asked)
     window.ask:SetText(match.asked and "Asked" or "Ask for rematch")
+    window.layout:PlaceActions()
+    ns.finale.Refresh(window, t, match, showing)
     -- A new game opens the window; closing it keeps it closed for that game.
     local key = match.tableId .. ":" .. match.gameNumber
     if key ~= lastGame then
@@ -389,4 +429,11 @@ ns.Listen("CHAT", function(scope, line)
 end)
 
 ns.Listen("MATCH", Refresh)
+ns.RefreshGame = Refresh
+
+-- Whether the game on screen is still playing out its last move.
+function ns.GameBusy()
+    local match = ns.match.Current()
+    return current and match and match.game.Hold and current:IsShown() and current.board:Busy() or false
+end
 ns.Listen("TABLES", Refresh)

@@ -1,8 +1,8 @@
 ## Interface: 16001
-## Title: Mali Guild Games
-## Notes: Turn-based games with your guildmates, in a lobby with tables.
+## Title: Mali's Tavern
+## Notes: Turn-based games with your guildmates and friends, in a lobby with tables.
 ## Author: Mali
-## Version: 0.4.1
+## Version: 0.10
 ## IconTexture: Interface\AddOns\MaliGuildGames\media\icon
 ## AddonCompartmentFunc: MaliGuildGames_OnCompartmentClick
 ## SavedVariables: MaliGuildGamesDB
@@ -14,41 +14,70 @@ Flavor.lua
 Comm.lua
 Net.lua
 Core.lua
+Friends.lua
 Games.lua
-games\FourInARow.lua
-games\FourInARowBot.lua
+games\Dealer.lua
 games\Chess.lua
 games\ChessBot.lua
-games\Checkers.lua
-games\CheckersBot.lua
-games\Greedle.lua
-games\GreedleBot.lua
+games\ChessLessons.lua
+games\ChessPuzzles.lua
+games\ChessTeacher.lua
 games\Darts.lua
+games\Tricks.lua
 games\DartsBot.lua
-games\Kablammo.lua
-games\KablammoBot.lua
 games\Holdem.lua
 games\HoldemCoach.lua
 games\HoldemBot.lua
+games\Spades.lua
+games\SpadesBot.lua
+games\Hearts.lua
+games\HeartsBot.lua
+games\ThirtyOne.lua
+games\ThirtyOneBot.lua
+games\PoolPhysics.lua
+games\Pool.lua
+games\PoolBot.lua
+games\ShufflePhysics.lua
+games\Shuffle.lua
+games\ShuffleBot.lua
 Tables.lua
 Match.lua
+games\CardNet.lua
 games\HoldemNet.lua
+games\SpadesNet.lua
+games\HeartsNet.lua
+games\ThirtyOneNet.lua
+games\PoolNet.lua
+games\ShuffleNet.lua
 Chat.lua
+Conjure.lua
 Voices.lua
 Sounds.lua
+SeatVoices.lua
+ChatterLines.lua
+Chatter.lua
 Notices.lua
 Parts.lua
 games\Boards.lua
-games\FourInARowBoard.lua
-games\ChessBoard.lua
-games\CheckersBoard.lua
-games\GreedleBoard.lua
-games\DartsBoard.lua
-games\KablammoBoard.lua
 games\Glyphs.lua
 games\Cards.lua
+games\TableKit.lua
+games\ChessBoard.lua
+games\ChessSchool.lua
+games\DartsBoard.lua
 games\HoldemBoard.lua
+games\CardTable.lua
+games\SpadesBoard.lua
+games\HeartsBoard.lua
+games\ThirtyOneBoard.lua
+games\PoolTable.lua
+games\PoolBoard.lua
+games\ShuffleBoard.lua
+LobbyRoom.lua
 LobbyUI.lua
 TableUI.lua
+FullWindow.lua
 GameUI.lua
+Finale.lua
 Minimap.lua
+Welcome.lua

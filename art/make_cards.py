@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageChops
 from scipy.ndimage import gaussian_filter, distance_transform_edt
 
-import kablammo_paint as kp
+import shading
 
 HERE = Path(__file__).parent
 SERIF = str(HERE / "fonts" / "CrimsonPro-Bold.ttf")
@@ -25,13 +25,6 @@ SS = 4
 GLYPHS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "O", "E", "R"]
 SUITS = ["club", "diamond", "heart", "spade"]
 
-DECKS = {
-    "classic": dict(back=(150, 26, 36), back2=(236, 222, 190), emblem="cap", glow=None),
-    "mali": dict(back=(30, 16, 48), back2=(170, 90, 230), emblem="shard", glow=(200, 90, 240)),
-    "tavern": dict(back=(84, 52, 30), back2=(206, 160, 70), emblem="coin", glow=None),
-    "fel": dict(back=(14, 26, 12), back2=(120, 230, 60), emblem="flame", glow=(120, 240, 60)),
-    "frost": dict(back=(26, 64, 110), back2=(200, 230, 250), emblem="flake", glow=None),
-}
 CHIPS = {
     "classic": dict(kind="clay", colors=[(236, 232, 220), (186, 40, 40), (40, 140, 70), (30, 30, 34), (110, 60, 150)],
                     spot=(246, 242, 232)),
@@ -57,7 +50,18 @@ def lit_white(mask, strength=6, gloss=0.35, scale=0.05):
     inside = distance_transform_edt(a > 0.5)
     height = gaussian_filter(np.clip(inside / max(3, mask.size[0] * scale), 0, 1), 1)
     albedo = np.full(a.shape + (3,), 235.0)
-    out = kp.lit(albedo, height, strength, (0.78, 0.78, 0.8), (0.32, 0.31, 0.29), spec=gloss, power=20)
+    out = shading.lit(albedo, height, strength, (0.78, 0.78, 0.8), (0.32, 0.31, 0.29), spec=gloss, power=20)
+    return Image.fromarray(np.dstack([np.clip(out, 0, 255), a * 255]).astype(np.uint8), "RGBA")
+
+
+def lit_soft(mask, strength=6, gloss=0.35, scale=0.06):
+    """Like lit_white, but the bevel eases into the flat top, so no line shows where the slope ends."""
+    a = np.array(mask, float) / 255
+    inside = distance_transform_edt(a > 0.5)
+    t = np.clip(inside / max(3, mask.size[0] * scale), 0, 1)
+    height = gaussian_filter(t * t * (3 - 2 * t), 1.2)
+    albedo = np.full(a.shape + (3,), 235.0)
+    out = shading.lit(albedo, height, strength, (0.78, 0.78, 0.8), (0.32, 0.31, 0.29), spec=gloss, power=20)
     return Image.fromarray(np.dstack([np.clip(out, 0, 255), a * 255]).astype(np.uint8), "RGBA")
 
 
@@ -80,7 +84,7 @@ def card_mask(scale=1):
 
 def face():
     s = SS
-    noise = kp.fbm((CH * s, CW * s), 3, scales=(40, 10, 2), weights=(0.5, 0.3, 0.2))
+    noise = shading.fbm((CH * s, CW * s), 3, scales=(40, 10, 2), weights=(0.5, 0.3, 0.2))
     base = np.full((CH * s, CW * s, 3), 255.0) * (0.95 + noise * 0.05)[..., None]
     img = Image.fromarray(base.astype(np.uint8)).convert("RGBA")
     img.putalpha(card_mask(s))
@@ -118,39 +122,74 @@ def glyphs():
     return out
 
 
+def tangent_from(p, c, r, side):
+    # Where a line from p touches the circle (c, r) on one side: +1 right, -1 left.
+    dx, dy = p[0] - c[0], p[1] - c[1]
+    a, b = math.atan2(dy, dx), math.acos(r / math.hypot(dx, dy))
+    best = None
+    for ang in (a + b, a - b):
+        q = (c[0] + r * math.cos(ang), c[1] + r * math.sin(ang))
+        if best is None or (q[0] - c[0]) * side > (best[0] - c[0]) * side:
+            best = q
+    return best
+
+
+def smooth(m, size, amount):
+    # Blur and cut back at the middle: the joins between pieces round off into one outline.
+    return m.filter(ImageFilter.GaussianBlur(size * amount)).point(lambda v: 255 if v >= 128 else 0)
+
+
+def stem(s, c):
+    edge = [(c + s * (0.035 + 0.13 * (k / 20) ** 2.2), s * (0.6 + 0.34 * k / 20)) for k in range(21)]
+    return edge + [(2 * c - x, y) for x, y in reversed(edge)]
+
+
 def suit_mask(suit, size):
-    s = size * 4
+    """Each suit as one smooth outline: lobes meet the sides along their tangents."""
+    s = size * 8
     m = Image.new("L", (s, s), 0)
     d = ImageDraw.Draw(m)
     c = s / 2
     if suit == "heart":
-        r = s * 0.25
-        d.ellipse([c - 2 * r + s * 0.02, s * 0.12, c + s * 0.02, s * 0.12 + 2 * r], fill=255)
-        d.ellipse([c - s * 0.02, s * 0.12, c + 2 * r - s * 0.02, s * 0.12 + 2 * r], fill=255)
-        d.polygon([(c - 2 * r * 0.97 + s * 0.02, s * 0.12 + r * 1.25), (c + 2 * r * 0.97 - s * 0.02, s * 0.12 + r * 1.25),
-                   (c, s * 0.92)], fill=255)
-    elif suit == "diamond":
-        pts = []
-        for k in range(64):
-            t = k / 64 * math.tau
-            x, y = math.sin(t), -math.cos(t)
-            pts.append((c + np.sign(x) * abs(x) ** 1.3 * s * 0.37, c + np.sign(y) * abs(y) ** 1.3 * s * 0.47))
-        d.polygon(pts, fill=255)
+        r = s * 0.245
+        lobes = [(c - r * 0.98, s * 0.13 + r), (c + r * 0.98, s * 0.13 + r)]
+        tip = (c, s * 0.9)
+        for x, y in lobes:
+            d.ellipse([x - r, y - r, x + r, y + r], fill=255)
+        d.polygon([tangent_from(tip, lobes[0], r, -1), lobes[0], lobes[1], tangent_from(tip, lobes[1], r, 1), tip],
+                  fill=255)
+        m = smooth(m, s, 0.006)
+    elif suit == "spade":
+        r = s * 0.2
+        lobes = [(c - r * 0.98, s * 0.56), (c + r * 0.98, s * 0.56)]
+        tip = (c, s * 0.06)
+        for x, y in lobes:
+            d.ellipse([x - r, y - r, x + r, y + r], fill=255)
+        d.polygon([tip, tangent_from(tip, lobes[1], r, 1), lobes[1], lobes[0], tangent_from(tip, lobes[0], r, -1)],
+                  fill=255)
+        d.polygon(stem(s, c), fill=255)
+        m = smooth(m, s, 0.012)
     elif suit == "club":
-        r = s * 0.17
-        for cx, cy in ((c, s * 0.27), (c - s * 0.2, s * 0.53), (c + s * 0.2, s * 0.53)):
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
-        d.polygon([(c - s * 0.08, s * 0.45), (c + s * 0.08, s * 0.45), (c, s * 0.62)], fill=255)
-        d.polygon([(c - s * 0.04, s * 0.58), (c + s * 0.04, s * 0.58), (c + s * 0.16, s * 0.92), (c - s * 0.16, s * 0.92)],
-                  fill=255)
+        r = s * 0.175
+        for x, y in ((c, s * 0.27), (c - s * 0.2, s * 0.54), (c + s * 0.2, s * 0.54)):
+            d.ellipse([x - r, y - r, x + r, y + r], fill=255)
+        d.ellipse([c - s * 0.1, s * 0.36, c + s * 0.1, s * 0.6], fill=255)
+        d.polygon(stem(s, c), fill=255)
+        m = smooth(m, s, 0.014)
     else:
-        r = s * 0.22
-        d.ellipse([c - 2 * r + s * 0.03, s * 0.36, c + s * 0.03, s * 0.36 + 2 * r], fill=255)
-        d.ellipse([c - s * 0.03, s * 0.36, c + 2 * r - s * 0.03, s * 0.36 + 2 * r], fill=255)
-        d.polygon([(c - 2 * r * 0.97 + s * 0.03, s * 0.36 + r * 0.75), (c + 2 * r * 0.97 - s * 0.03, s * 0.36 + r * 0.75),
-                   (c, s * 0.06)], fill=255)
-        d.polygon([(c - s * 0.04, s * 0.62), (c + s * 0.04, s * 0.62), (c + s * 0.16, s * 0.94), (c - s * 0.16, s * 0.94)],
-                  fill=255)
+        # Sharp points, each side curving in a little toward the middle.
+        w, h, bend = s * 0.36, s * 0.47, 0.06
+        corners = [(c, c - h), (c + w, c), (c, c + h), (c - w, c)]
+        pts = []
+        for k in range(4):
+            a, b = corners[k], corners[(k + 1) % 4]
+            mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            px, py = mx + (c - mx) * bend * 2, my + (c - my) * bend * 2
+            for t in [i / 24 for i in range(24)]:
+                pts.append(((1 - t) ** 2 * a[0] + 2 * (1 - t) * t * px + t ** 2 * b[0],
+                            (1 - t) ** 2 * a[1] + 2 * (1 - t) * t * py + t ** 2 * b[1]))
+        d.polygon(pts, fill=255)
+        m = smooth(m, s, 0.004)
     return m.resize((size, size), Image.LANCZOS)
 
 
@@ -183,25 +222,31 @@ def ring(size=128):
     return m.resize((size, size), Image.LANCZOS)
 
 
-# Picture cards: the top half of each panel in three tintable layers ---------------
-# 1: trim metal (crowns, sceptre), 2: the suit colour (jewels, plume), 3: steel and pearl.
+# Picture cards: the art for the top half, in three tintable layers -------------------
+# 1: trim metal (crowns, sceptre), 2: the suit colour (jewels, plume, velvet), 3: steel and pearl.
+# Each suit gets its own art, because the jewel set in each crown or helmet is the suit itself.
 
 M, C_, S_ = (255, 0, 0), (0, 255, 0), (0, 0, 255)
 
 
-def court_layers(kind, size=128):
+def court_layers(kind, suit, size=128):
     w, h = 128 * SS, 128 * SS
     img = Image.new("RGB", (w, h), (0, 0, 0))
     alpha = Image.new("L", (w, h), 0)
     d, da = ImageDraw.Draw(img), ImageDraw.Draw(alpha)
+    c = w / 2
 
     def poly(points, col):
         d.polygon(points, fill=col)
         da.polygon(points, fill=255)
 
     def line(points, col, width):
-        d.line(points, fill=col, width=int(width))
-        da.line(points, fill=255, width=int(width))
+        d.line(points, fill=col, width=int(width), joint="curve")
+        da.line(points, fill=255, width=int(width), joint="curve")
+        r = width / 2
+        for x, y in (points[0], points[-1]):
+            d.ellipse([x - r, y - r, x + r, y + r], fill=col)
+            da.ellipse([x - r, y - r, x + r, y + r], fill=255)
 
     def ellipse(box, col):
         d.ellipse(box, fill=col)
@@ -211,40 +256,92 @@ def court_layers(kind, size=128):
         d.rectangle(box, fill=col)
         da.rectangle(box, fill=255)
 
-    c = w / 2
+    def gem(cx, cy, size_px):
+        # The suit itself as the jewel, in a round metal setting.
+        r = size_px * 0.62
+        ellipse([cx - r, cy - r, cx + r, cy + r], shade(M, 0.9))
+        m = suit_mask(suit, int(size_px))
+        x, y = int(cx - size_px / 2), int(cy - size_px / 2)
+        img.paste(C_, (x, y), m)
+        alpha.paste(255, (x, y), m)
+
     if kind == "K":
         line([(w * 0.16, h * 0.96), (w * 0.84, h * 0.22)], S_, w * 0.05)
         line([(w * 0.26, h * 0.66), (w * 0.44, h * 0.86)], M, w * 0.05)
         poly([(w * 0.84, h * 0.22), (w * 0.93, h * 0.08), (w * 0.77, h * 0.17)], S_)
-        base_y = h * 0.8
-        poly([(c - w * 0.3, base_y), (c - w * 0.32, h * 0.42), (c - w * 0.18, h * 0.6), (c - w * 0.1, h * 0.3),
-              (c, h * 0.52), (c + w * 0.1, h * 0.3), (c + w * 0.18, h * 0.6), (c + w * 0.32, h * 0.42),
-              (c + w * 0.3, base_y)], M)
-        rect([c - w * 0.3, base_y - h * 0.09, c + w * 0.3, base_y], shade(M, 0.78))
-        for x, y in ((c - w * 0.32, h * 0.42), (c - w * 0.1, h * 0.3), (c + w * 0.1, h * 0.3), (c + w * 0.32, h * 0.42)):
-            ellipse([x - w * 0.04, y - w * 0.04, x + w * 0.04, y + w * 0.04], C_)
-        ellipse([c - w * 0.05, base_y - h * 0.08, c + w * 0.05, base_y - h * 0.01], C_)
+        base_y = h * 0.82
+        tips = [(c - w * 0.32, h * 0.46), (c - w * 0.17, h * 0.36), (c, h * 0.27), (c + w * 0.17, h * 0.36),
+                (c + w * 0.32, h * 0.46)]
+        valleys = [(c - w * 0.25, h * 0.6), (c - w * 0.09, h * 0.53), (c + w * 0.09, h * 0.53), (c + w * 0.25, h * 0.6)]
+        outline = [(c - w * 0.31, base_y), tips[0]]
+        for k in range(4):
+            outline += [valleys[k], tips[k + 1]]
+        outline += [(c + w * 0.31, base_y)]
+        poly(outline, M)
+        rect([c - w * 0.31, base_y - h * 0.11, c + w * 0.31, base_y], shade(M, 0.8))
+        ellipse([c - w * 0.055, h * 0.27 - w * 0.1, c + w * 0.055, h * 0.27 + w * 0.01], M)
+        line([(c, h * 0.27 - w * 0.09), (c, h * 0.27 - w * 0.19)], M, w * 0.026)
+        line([(c - w * 0.04, h * 0.27 - w * 0.145), (c + w * 0.04, h * 0.27 - w * 0.145)], M, w * 0.026)
+        for x, y in (tips[0], tips[1], tips[3], tips[4]):
+            ellipse([x - w * 0.034, y - w * 0.034, x + w * 0.034, y + w * 0.034], C_)
+        for x in (c - w * 0.2, c + w * 0.2):
+            ellipse([x - w * 0.024, base_y - h * 0.055 - w * 0.024, x + w * 0.024, base_y - h * 0.055 + w * 0.024], S_)
+        gem(c, base_y - h * 0.06, w * 0.13)
     elif kind == "Q":
-        line([(w * 0.86, h * 0.96), (w * 0.74, h * 0.18)], M, w * 0.035)
-        ellipse([w * 0.67, h * 0.04, w * 0.83, h * 0.2], C_)
+        line([(w * 0.88, h * 0.96), (w * 0.8, h * 0.22)], M, w * 0.03)
         for k in range(3):
-            line([(w * 0.86 - w * 0.03, h * (0.42 + k * 0.15)), (w * 0.86 + w * 0.02, h * (0.42 + k * 0.15) - h * 0.03)],
+            line([(w * 0.88 - w * 0.03, h * (0.46 + k * 0.15)), (w * 0.88 + w * 0.02, h * (0.46 + k * 0.15) - h * 0.03)],
                  M, w * 0.016)
+        fin = w * 0.13
+        m = suit_mask(suit, int(fin))
+        img.paste(C_, (int(w * 0.8 - fin / 2), int(h * 0.22 - fin * 0.92)), m)
+        alpha.paste(255, (int(w * 0.8 - fin / 2), int(h * 0.22 - fin * 0.92)), m)
         base_y = h * 0.86
-        points = []
-        for k in range(7):
-            x = c - w * 0.3 + k * w * 0.1
-            tall = (1 - abs(k - 3) / 3.5) * h * 0.4 + h * 0.1
-            points += [(x, base_y - h * 0.08 - tall), (x + w * 0.05, base_y - h * 0.08 - tall * 0.45)]
-        poly([(c - w * 0.3, base_y), (c - w * 0.3, base_y - h * 0.08)] + points[:-1]
-             + [(c + w * 0.3, base_y - h * 0.08), (c + w * 0.3, base_y)], M)
-        rect([c - w * 0.3, base_y - h * 0.06, c + w * 0.3, base_y - h * 0.02], shade(M, 0.75))
-        for k in range(7):
-            x = c - w * 0.3 + k * w * 0.1
-            tall = (1 - abs(k - 3) / 3.5) * h * 0.4 + h * 0.1
-            r = w * (0.035 if k == 3 else 0.024)
-            ellipse([x - r, base_y - h * 0.08 - tall - r, x + r, base_y - h * 0.08 - tall + r], S_)
-        ellipse([c - w * 0.07, base_y - h * 0.27, c + w * 0.07, base_y - h * 0.12], C_)
+        band_h = h * 0.15
+        yb = base_y - band_h
+        top = yb - h * 0.34
+        left = []
+        for k in range(13):
+            t = k / 12
+            x = c - w * (0.285 + 0.06 * math.sin(t * math.pi * 0.85))
+            y = yb - t * (yb - top - h * 0.05)
+            left.append((x, y))
+        crown_top = []
+        for k in range(1, 24):
+            t = k / 24
+            x = c - w * 0.27 + t * w * 0.54
+            y = top + h * 0.05 - math.sin(t * math.pi) * h * 0.06 + math.sin(t * math.pi * 2) ** 2 * h * 0.012
+            crown_top.append((x, y))
+        right = [(2 * c - x, y) for x, y in reversed(left)]
+        poly(left + crown_top + right, shade(C_, 0.55))
+        for sx in (-1, 1):
+            fold = []
+            for k in range(9):
+                t = k / 8
+                fold.append((c + sx * w * (0.1 + 0.03 * math.sin(t * math.pi)), yb - t * (yb - top - h * 0.08)))
+            line(fold, shade(C_, 0.4), w * 0.014)
+        line([(c, yb), (c, top - h * 0.005)], M, w * 0.065)
+        for sx in (-1, 1):
+            strap = []
+            for k in range(13):
+                t = k / 12
+                strap.append((c + sx * w * (0.21 - 0.06 * t ** 1.6 + 0.04 * math.sin(t * math.pi)),
+                              yb - t * (yb - top - h * 0.03)))
+            line(strap, M, w * 0.05)
+        ellipse([c - w * 0.032, top - h * 0.045, c + w * 0.032, top + h * 0.015], M)
+        line([(c, top - h * 0.04), (c, top - h * 0.14)], M, w * 0.024)
+        line([(c - w * 0.035, top - h * 0.1), (c + w * 0.035, top - h * 0.1)], M, w * 0.024)
+        rect([c - w * 0.31, yb, c + w * 0.31, base_y], M)
+        rect([c - w * 0.31, yb + band_h * 0.46, c + w * 0.31, yb + band_h * 0.54], shade(M, 0.7))
+        for k in range(9):
+            x = c - w * 0.27 + k * w * 0.0675
+            if k != 4:
+                y = base_y - band_h * 0.22
+                ellipse([x - w * 0.012, y - w * 0.012, x + w * 0.012, y + w * 0.012], S_)
+        for sx in (-1, 1):
+            x = c + sx * w * 0.21
+            ellipse([x - w * 0.028, yb + band_h * 0.3 - w * 0.028, x + w * 0.028, yb + band_h * 0.3 + w * 0.028], C_)
+        gem(c, yb + band_h * 0.42, w * 0.12)
     else:
         for sx in (1, -1):
             x0, x1 = c - sx * w * 0.36, c + sx * w * 0.1
@@ -254,9 +351,9 @@ def court_layers(kind, size=128):
         top, base_y = h * 0.36, h * 0.88
         poly([(c - w * 0.22, base_y), (c - w * 0.24, h * 0.58), (c - w * 0.16, top + h * 0.06), (c, top),
               (c + w * 0.16, top + h * 0.06), (c + w * 0.24, h * 0.58), (c + w * 0.22, base_y)], S_)
-        line([(c, top + 4 * SS), (c, base_y - 4 * SS)], shade(S_, 0.5), w * 0.02)
+        line([(c, top + 4 * SS), (c, h * 0.5)], shade(S_, 0.5), w * 0.02)
         for k in range(4):
-            y = h * (0.6 + k * 0.055)
+            y = h * (0.66 + k * 0.05)
             line([(c - w * 0.18, y), (c - w * 0.04, y)], shade(S_, 0.5), w * 0.016)
             line([(c + w * 0.04, y), (c + w * 0.18, y)], shade(S_, 0.5), w * 0.016)
 
@@ -274,13 +371,15 @@ def court_layers(kind, size=128):
         for k in range(1, 6):
             x, y = curve(k / 6)
             line([(x, y - 4 * SS * 0.6), (x - 10 * SS * 0.6, y + 10 * SS * 0.6)], shade(C_, 0.7), 2 * SS * 0.6)
+        gem(c, h * 0.565, w * 0.11)
+
     a = np.array(img, float)
     al = np.array(alpha, float) / 255
     inside = distance_transform_edt(al > 0.5)
     height = gaussian_filter(np.clip(inside / (6 * SS * 0.6), 0, 1), SS)
-    n = kp.normals(height, 8)
-    diffuse = np.clip((n * kp.LIGHT).sum(2), 0, 1)
-    half = kp.LIGHT + np.array([0, 0, 1.0])
+    n = shading.normals(height, 8)
+    diffuse = np.clip((n * shading.LIGHT).sum(2), 0, 1)
+    half = shading.LIGHT + np.array([0, 0, 1.0])
     half /= np.linalg.norm(half)
     spec = np.clip((n * half).sum(2), 0, 1) ** 18 * 0.45
     layers = []
@@ -296,7 +395,7 @@ def court_layers(kind, size=128):
 CAP_TIPS = []
 
 
-def jester_layers(size=128):
+def jester_layers(size=128, lit=None):
     """The Joker's cap in four tintable parts: the left, middle and right points, and the bells."""
     w = h = 128 * SS
     c, base = w / 2, h * 0.78
@@ -331,76 +430,34 @@ def jester_layers(size=128):
         bd.ellipse([x - 0.055 * w, y - 0.04 * h, x + 0.055 * w, y + 0.07 * h], fill=255)
     out = []
     for m in masks + [bells]:
-        out.append(lit_white(m.resize((size, size), Image.LANCZOS), strength=8, gloss=0.4, scale=0.04))
+        out.append((lit or lit_white)(m.resize((size, size), Image.LANCZOS), strength=8, gloss=0.4, scale=0.04))
     return out
 
 
-# Backs ---------------------------------------------------------------------------
+# Rim and frame -----------------------------------------------------------------------
+# A dark deck's cards get a coloured rim around the edge and a fine frame just inside it,
+# so they stand apart from each other and from a dark table.
 
-def back(deck):
-    st = DECKS[deck]
+def card_rim(width=2.6):
     s = SS
-    W, H = CW * s, CH * s
-    noise = kp.fbm((H, W), 5, scales=(30, 8), weights=(0.6, 0.4))
-    base = np.broadcast_to(np.array(st["back"], float), (H, W, 3)) * (0.92 + noise * 0.08)[..., None]
-    card = Image.fromarray(base.astype(np.uint8)).convert("RGBA")
-    card.putalpha(card_mask(s))
-    d = ImageDraw.Draw(card)
-    step = 12 * s
-    for i in range(-H // step, W // step + H // step + 2):
-        d.line([(i * step, 0), (i * step + H, H)], fill=st["back2"] + (55,), width=s)
-        d.line([(i * step, H), (i * step + H, 0)], fill=st["back2"] + (55,), width=s)
-    d.rounded_rectangle([7 * s, 7 * s, W - 8 * s, H - 8 * s], radius=7 * s, outline=st["back2"], width=int(1.6 * s))
-    d.rounded_rectangle([11 * s, 11 * s, W - 12 * s, H - 12 * s], radius=5 * s, outline=st["back2"] + (120,), width=s)
-    cx, cy, r = W / 2, H / 2, 38 * s
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=st["back"], outline=st["back2"], width=int(1.8 * s))
-    mark = Image.new("L", (W, H), 0)
-    md = ImageDraw.Draw(mark)
-    e, k = st["emblem"], s * 0.32
-    if e == "cap":
-        for tip in ((cx - 95 * k, cy - 70 * k), (cx + 5 * k, cy - 95 * k), (cx + 95 * k, cy - 60 * k)):
-            md.polygon([(cx - 70 * k, cy + 40 * k), (cx + 70 * k, cy + 40 * k), tip], fill=255)
-        md.rectangle([cx - 75 * k, cy + 35 * k, cx + 75 * k, cy + 60 * k], fill=255)
-    elif e == "shard":
-        md.polygon([(cx, cy - 100 * k), (cx + 46 * k, cy - 20 * k), (cx + 28 * k, cy + 90 * k), (cx - 28 * k, cy + 90 * k),
-                    (cx - 46 * k, cy - 20 * k)], fill=255)
-    elif e == "coin":
-        md.ellipse([cx - 80 * k, cy - 80 * k, cx + 80 * k, cy + 80 * k], fill=255)
-    elif e == "flame":
-        for sx, sy, sh in ((0, 0, 1), (-40, 20, 0.7), (40, 20, 0.7)):
-            pts = [(cx + sx * k + math.sin(t) * 40 * k * sh * (1 - (t / math.pi) ** 2) ** 0.5,
-                    cy + sy * k + 70 * k - (t + math.pi) / math.tau * 180 * k * sh)
-                   for t in np.linspace(-math.pi, math.pi, 40)]
-            md.polygon(pts, fill=255)
-    else:
-        for i in range(6):
-            a = i / 6 * math.tau
-            md.line([(cx, cy), (cx + math.cos(a) * 95 * k, cy + math.sin(a) * 95 * k)], fill=255, width=int(12 * k))
-            for f in (0.5, 0.75):
-                bx, by = cx + math.cos(a) * 95 * k * f, cy + math.sin(a) * 95 * k * f
-                for sgn in (-1, 1):
-                    md.line([(bx, by), (bx + math.cos(a + sgn * 0.8) * 26 * k, by + math.sin(a + sgn * 0.8) * 26 * k)],
-                            fill=255, width=int(8 * k))
-    if st["glow"]:
-        g = mark.filter(ImageFilter.GaussianBlur(14 * k)).point(lambda v: int(min(255, v * 1.6)))
-        layer = Image.new("RGBA", (W, H), st["glow"] + (0,))
-        layer.putalpha(g)
-        card.alpha_composite(layer)
-    em = lit_white(mark, strength=8, gloss=0.5, scale=0.02)
-    tint = Image.new("RGBA", (W, H), st["back2"] + (255,))
-    em = ImageChops.multiply(em, tint)
-    em.putalpha(mark)
-    card.alpha_composite(em)
-    if e == "coin":
-        d = ImageDraw.Draw(card)
-        d.ellipse([cx - 58 * k, cy - 58 * k, cx + 58 * k, cy + 58 * k], outline=shade(st["back2"], 0.7), width=int(6 * k))
-        f = ImageFont.truetype(SERIF, int(90 * k))
-        tw = d.textlength("G", font=f)
-        d.text((cx - tw / 2, cy - 62 * k), "G", font=f, fill=shade(st["back2"], 0.65))
+    m = card_mask(s)
+    inner = Image.new("L", m.size, 0)
+    inset = width * s
+    ImageDraw.Draw(inner).rounded_rectangle([inset, inset, CW * s - 1 - inset, CH * s - 1 - inset],
+                                            radius=(10 - width) * s, fill=255)
     out = card_canvas()
-    out.alpha_composite(card.resize((CW, CH), Image.LANCZOS), CARD_AT)
+    out.alpha_composite(white(ImageChops.subtract(m, inner)).resize((CW, CH), Image.LANCZOS), CARD_AT)
     return out
 
+
+def card_frame(inset=6, width=1.3):
+    s = SS
+    m = Image.new("L", (CW * s, CH * s), 0)
+    ImageDraw.Draw(m).rounded_rectangle([inset * s, inset * s, CW * s - 1 - inset * s, CH * s - 1 - inset * s],
+                                        radius=6 * s, outline=255, width=int(width * s))
+    out = card_canvas()
+    out.alpha_composite(white(m).resize((CW, CH), Image.LANCZOS), CARD_AT)
+    return out
 
 
 # Whole-card layers ----------------------------------------------------------------
@@ -410,8 +467,8 @@ def back(deck):
 # pixels and the hand can be tilted as one piece. Slots, in the order Cards.lua uses:
 #   0-35 the number cards, 2 to 10, each in clubs, diamonds, hearts, spades (suit colour)
 #   36-39 the aces (suit colour), 40-51 the jacks, queens and kings (suit colour)
-#   52 the ace's ring, 53 the picture panel, 54-56 J Q K trim, 57-59 J Q K steel
-#   60-63 the joker's cap and bells, 64 the word JOKER
+#   52 the ace's ring, 53-55 J Q K trim, 56-58 J Q K steel
+#   59-62 the joker's cap and bells, 63 the word JOKER
 
 R = 4
 LW, LH = CW * R, CH * R
@@ -466,7 +523,7 @@ def glyph(text, size):
 
 
 def pip(suit, size):
-    return lit_white(suit_mask(suit, size), strength=6, gloss=0.35)
+    return lit_soft(suit_mask(suit, size), strength=6, gloss=0.35)
 
 
 def index_marks(canvas, rank, suit):
@@ -513,19 +570,12 @@ def ring_layer():
     return canvas
 
 
-PANEL = (0.2, 0.8, 0.1, 0.9)
-
-
-def panel_layer():
-    canvas = layer()
-    x0, x1, y0, y1 = PANEL[0] * LW, PANEL[1] * LW, PANEL[2] * LH, PANEL[3] * LH
-    ImageDraw.Draw(canvas).rectangle([x0, y0, x1, y1], fill=(255, 255, 255, 255))
-    return canvas
+COURT_ART = 0.62
 
 
 def court_size():
-    x0, x1, y0, y1 = PANEL[0] * LW, PANEL[1] * LW, PANEL[2] * LH, PANEL[3] * LH
-    return int(min(x1 - x0, (y1 - y0) / 2) * 0.98), (x0 + x1) / 2, (y0 + y1) / 2
+    # 62% of the card's width keeps every picture about 12 card pixels clear of the corner marks.
+    return int(LW * COURT_ART), LW / 2, LH / 2
 
 
 def court_halves(canvas, art):
@@ -543,11 +593,6 @@ def court_suit_layer(kind, suit, layers):
 
 def court_trim_layer(layers):
     canvas = layer()
-    x0, x1, y0, y1 = PANEL[0] * LW, PANEL[1] * LW, PANEL[2] * LH, PANEL[3] * LH
-    d = ImageDraw.Draw(canvas)
-    line = max(1, LW / 70)
-    d.rectangle([x0, y0, x1, y1], outline=(255, 255, 255, 255), width=int(line))
-    d.rectangle([x0 + 3 * R, (y0 + y1) / 2, x1 - 3 * R, (y0 + y1) / 2 + max(1, LW / 90)], fill=(255, 255, 255, 255))
     court_halves(canvas, layers[0])
     return canvas
 
@@ -561,7 +606,7 @@ def court_steel_layer(layers):
 def joker_layers():
     size = int(0.72 * LW)
     caps = []
-    for part in jester_layers(size):
+    for part in jester_layers(size, lit_soft):
         canvas = layer()
         put(canvas, part, (LW - size) / 2, (LH - size) / 2)
         caps.append(canvas)
@@ -586,16 +631,16 @@ def card_layers():
         canvas, glow = ace_layer(suit)
         full.append(canvas)
         glows.append(glow)
-    courts = {kind: court_layers(kind, court_size()[0]) for kind in "JQK"}
+    size = court_size()[0]
+    courts = {(kind, suit): court_layers(kind, suit, size) for kind in "JQK" for suit in SUIT_ORDER}
     for kind in "JQK":
         for suit in SUIT_ORDER:
-            full.append(court_suit_layer(kind, suit, courts[kind]))
+            full.append(court_suit_layer(kind, suit, courts[(kind, suit)]))
     full.append(ring_layer())
-    full.append(panel_layer())
     for kind in "JQK":
-        full.append(court_trim_layer(courts[kind]))
+        full.append(court_trim_layer(courts[(kind, "heart")]))
     for kind in "JQK":
-        full.append(court_steel_layer(courts[kind]))
+        full.append(court_steel_layer(courts[(kind, "heart")]))
     full += joker_layers()
     return [img.resize((CW, CH), Image.LANCZOS) for img in full], glows
 
@@ -774,7 +819,7 @@ def rail_corner():
     u = np.clip((mid - 1) * 2 / ((OUTER[0] - INNER[0]) / OUTER[0]), -1, 1)
 
     pebble = pebbles((h // 2, w // 2), 2.8, 7)
-    crease = kp.fbm((h // 2, w // 2), 9, scales=(40, 18), weights=(0.6, 0.4))
+    crease = shading.fbm((h // 2, w // 2), 9, scales=(40, 18), weights=(0.6, 0.4))
     crease = np.clip(1 - np.abs(crease - 0.5) * 14, 0, 1) * 0.5
     roll = np.sqrt(1 - u * u) ** 0.8 * 0.55
     lip = np.clip(1 - np.abs(u + 0.86) * 9, 0, 1) * 0.06
@@ -799,7 +844,7 @@ def rail_corner():
     height = roll - lip + pebble * 0.008 - crease * 0.01 - groove * 0.03 + thread * 0.03
     # Lit from straight above: the corner is mirrored into the other three,
     # so the light has to look the same from every side.
-    n = kp.normals(height, 22)
+    n = shading.normals(height, 22)
     diffuse = np.clip(n[..., 2], 0, 1) ** 2.2
     tone = (0.22 + diffuse * 0.85) * 235 * (0.93 + pebble * 0.08 - crease * 0.25) * (1 - groove * 0.25)
     tone = np.clip(tone * (1 - np.clip(np.abs(u) - 0.88, 0, 1) * 4), 0, 255)
@@ -863,7 +908,7 @@ def stud():
     ys, xs = np.mgrid[0:s, 0:s].astype(float)
     r = np.sqrt((xs - s / 2) ** 2 + (ys - s / 2) ** 2) / (13 * SS)
     dome = np.sqrt(np.clip(1 - r * r, 0, 1))
-    n = kp.normals(dome, 6)
+    n = shading.normals(dome, 6)
     light = np.clip((n * np.array([0, 0, 1.0])).sum(2), 0, 1)
     spot = np.clip(1 - np.sqrt((xs - s * 0.4) ** 2 + (ys - s * 0.38) ** 2) / (4 * SS), 0, 1) ** 1.5
     tone = np.clip(70 + light ** 3 * 150 + spot * 255 - np.clip(r - 0.8, 0, 1) * 300, 0, 255)
@@ -895,35 +940,6 @@ def button_shadow(size=64, inset=8, blur=4):
                                         fill=255)
     m = m.filter(ImageFilter.GaussianBlur(blur * SS)).resize((size, size), Image.LANCZOS)
     return white(m)
-
-
-def dealer_crown(size=64, tilt=18):
-    """The dealer's mark: a small gold crown with a ruby, already tilted, for a nameplate corner."""
-    s = size * SS
-    m = Image.new("L", (s, s), 0)
-    d = ImageDraw.Draw(m)
-    base, top = s * 0.74, s * 0.3
-    d.polygon([(s * 0.14, base), (s * 0.12, top + s * 0.08), (s * 0.32, s * 0.5), (s * 0.5, top - s * 0.06),
-               (s * 0.68, s * 0.5), (s * 0.88, top + s * 0.08), (s * 0.86, base)], fill=255)
-    d.rounded_rectangle([s * 0.12, base - s * 0.04, s * 0.88, base + s * 0.1], radius=s * 0.03, fill=255)
-    for x, y in ((0.12, top + 0.02), (0.5, top - 0.12), (0.88, top + 0.02)):
-        r = s * 0.065
-        d.ellipse([x * s - r, y * s - r, x * s + r, y * s + r], fill=255)
-    body = lit_white(m, strength=7, gloss=0.6, scale=0.05)
-    gold = Image.new("RGBA", body.size, (246, 196, 82, 255))
-    body = ImageChops.multiply(body, gold)
-    body.putalpha(m)
-    jd = ImageDraw.Draw(body)
-    for x, col, r in ((0.5, (214, 40, 60), 0.075), (0.3, (60, 120, 220), 0.045), (0.7, (60, 120, 220), 0.045)):
-        y = base + s * 0.03
-        jd.ellipse([x * s - r * s, y - r * s, x * s + r * s, y + r * s], fill=col + (255,))
-        jd.ellipse([x * s - r * s * 0.4, y - r * s * 0.6, x * s, y - r * s * 0.1], fill=(255, 255, 255, 150))
-    edge = m.filter(ImageFilter.MaxFilter(int(SS * 2) * 2 + 1))
-    outline = Image.new("RGBA", body.size, (40, 26, 8, 0))
-    outline.putalpha(edge.point(lambda v: int(v * 0.85)))
-    outline.alpha_composite(body)
-    out = outline.rotate(tilt, resample=Image.BICUBIC)
-    return out.resize((size, size), Image.LANCZOS)
 
 
 def coach_bulb(size=32):
@@ -978,8 +994,12 @@ def export(out):
     glow.save(out / "glow.tga")
     card_shadow().save(out / "card-shadow.tga")
     card_halo().save(out / "card-halo.tga")
-    for deck in DECKS:
-        back(deck).save(out / f"back-{deck}.tga")
+    card_rim().save(out / "card-rim.tga")
+    card_frame().save(out / "card-frame.tga")
+    import card_backs
+    for deck, draw in card_backs.BACKS.items():
+        draw().save(out / f"back-{deck}.tga")
+    for deck in CHIPS:
         chip_atlas(deck).save(out / f"chips-{deck}.tga")
     leather, shine, stitch = rail_corner()
     leather.save(out / "rail.tga")
@@ -989,7 +1009,6 @@ def export(out):
     shadow_corner().save(out / "shadow.tga")
     surround_corner().save(out / "surround.tga")
     stud().save(out / "stud.tga")
-    dealer_crown().save(out / "crown.tga")
     glass, base = coach_bulb()
     glass.save(out / "bulb.tga")
     base.save(out / "bulb-base.tga")

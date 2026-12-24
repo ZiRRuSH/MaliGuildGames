@@ -47,6 +47,15 @@ function M.MySeat()
     return t and match and t.id == match.tableId and T.SeatOf(t, ns.player)
 end
 
+-- Whether you yourself have to act now: not a move your addon makes on its own,
+-- like a deal, or one it makes for a Jester seat.
+function M.MyMove()
+    local seat, game = M.MySeat(), match and match.game
+    if not seat or match.result then return false end
+    local actor = game.Actor and game.Actor(match.state) or game.Turn(match.state)
+    return actor == seat and not (game.Automatic and game.Automatic(match.state, seat))
+end
+
 local AutoCheck
 
 local function Changed()
@@ -66,7 +75,7 @@ end
 
 local function EndSound(result)
     local seat = M.MySeat()
-    if result.winner and seat == result.winner then
+    if result.winner and (seat == result.winner or seat == result.with) then
         ns.GameSound("win")
     elseif result.winner and not seat then
         ns.GameSound("win")
@@ -75,10 +84,29 @@ local function EndSound(result)
     end
 end
 
-local function Finish(result)
+-- Sounds for a move wait while the game shows it playing out (a billiards shot rolling).
+local function Held(hold, play, tries)
+    if hold and hold > 0 and C_Timer then
+        C_Timer.After(hold, function()
+            tries = (tries or 0) + 1
+            if ns.GameBusy and ns.GameBusy() and tries < 30 then
+                Held(0.1, play, tries)
+            else
+                play()
+            end
+        end)
+    else
+        play()
+    end
+end
+
+local function Hold()
+    return match.game.Hold and match.game.Hold(match.state) or 0
+end
+
+local function Finish(result, hold)
     match.result = result
-    match.pending = nil
-    EndSound(result)
+    Held(hold, function() EndSound(result) end)
     if T.Mine() and T.Mine().id == match.tableId then
         T.GameOver()
     end
@@ -208,8 +236,8 @@ comm.On("REMATCH", function(sender, _, _, id, gameNumber)
     Changed()
 end)
 
--- Every client derives the same seed from the table and game number, so games
--- with dice roll the same everywhere without sending the rolls.
+-- Every client derives the same seed from the table and game number, so a
+-- shuffled deck or a dart's wobble comes out the same everywhere unsent.
 local function Seed(id, gameNumber)
     local h = 0
     for i = 1, #id do
@@ -285,18 +313,47 @@ end
 
 local RequestSync
 
+-- A guest whose move never got through asks for the host's copy, and keeps
+-- asking now and then until one arrives (it replaces this match) or a couple
+-- of minutes pass.
+local function SyncUntilLoaded(t, tries)
+    local current, id = match, t.id
+    lastSync = 0
+    RequestSync(t)
+    tries = (tries or 0) + 1
+    if tries >= 20 then return end
+    C_Timer.After(SYNC_WAIT + 1, function()
+        local now = MyTable()
+        if match == current and not match.result and now and now.id == id then SyncUntilLoaded(now, tries) end
+    end)
+end
+
+-- Each of your moves is resent until every other player has it. A newer move
+-- doesn't replace an older one still missing somewhere: a player who got the
+-- newer one first sets it aside and takes it again after the older arrives.
+local function Waiting(pending)
+    for i, other in ipairs(match.pending or {}) do
+        if other == pending then return i end
+    end
+end
+
+local function Done(pending)
+    local i = Waiting(pending)
+    if i then table.remove(match.pending, i) end
+end
+
 local function ScheduleResend(pending)
     C_Timer.After(RESEND_AFTER, function()
-        if not match or match.pending ~= pending then
+        if not match or not Waiting(pending) then
             return
         end
         if next(pending.need) == nil then
-            match.pending = nil
+            Done(pending)
             return
         end
         pending.tries = pending.tries + 1
         if pending.tries > RESEND_TRIES then
-            match.pending = nil
+            Done(pending)
             -- The host's copy decides: the host pushes it out, a guest asks for it.
             local t = MyTable()
             if T.Mine() == t then
@@ -304,8 +361,7 @@ local function ScheduleResend(pending)
                     M.SendState(pending.need[name])
                 end
             else
-                lastSync = 0
-                RequestSync(t)
+                SyncUntilLoaded(t)
             end
             if not match.warned then
                 match.warned = true
@@ -329,15 +385,16 @@ function M.Play(move)
     if not t.practice then
         local fields = { match.tableId, match.gameNumber, match.seq, seat, move, Hash(match.game.Save(match.state)) }
         local pending = { seq = match.seq, need = OtherPlayers(t), fields = fields, tries = 0 }
-        match.pending = pending
+        match.pending = match.pending or {}
+        table.insert(match.pending, pending)
         SendMove(fields, function() ScheduleResend(pending) end)
     end
     Changed()
     local result = match.game.Result(match.state)
     if result then
-        Finish(result)
+        Finish(result, Hold())
     else
-        ns.GameSound("drop")
+        if not match.game.quietMoves then ns.GameSound("drop") end
         M.BotCheck()
     end
     return true
@@ -378,12 +435,13 @@ local function BotMove(job, move)
     ClearOffers()
     Changed()
     local result = match.game.Result(match.state)
+    local hold = Hold()
     if result then
-        Finish(result)
+        Finish(result, hold)
         return
     elseif not ns.GameShown() then
-        ns.GameSound("turn")
-    else
+        Held(hold, function() ns.GameSound("turn") end)
+    elseif not match.game.quietMoves then
         ns.GameSound("move")
     end
     -- In some games a turn takes several moves.
@@ -397,7 +455,9 @@ thinker:SetScript("OnUpdate", function(self)
         self:Hide()
         return
     end
-    if job.routine then
+    -- Jester thinks only once the board has finished showing the last move.
+    local showing = ns.GameBusy and ns.GameBusy()
+    if job.routine and not showing then
         local stop = Now() + BOT_BUDGET
         repeat
             local ok, move = coroutine.resume(job.routine, job.copy, job.seat, job.level, coroutine.yield)
@@ -409,6 +469,13 @@ thinker:SetScript("OnUpdate", function(self)
             end
         until not job.routine or Now() > stop
     end
+    -- A game can show Jester getting ready a moment before his move goes out.
+    local game = match.game
+    if not job.routine and job.move and game.Preview and not job.previewed
+        and GetTime() >= job.readyAt - (game.previewTime or 0) then
+        job.previewed = true
+        game.Preview(match.state, job.seat, job.move)
+    end
     -- Jester answers a draw offer before it moves.
     if not job.routine and GetTime() >= job.readyAt and not match.considering then
         self.job = nil
@@ -417,9 +484,9 @@ thinker:SetScript("OnUpdate", function(self)
     end
 end)
 
--- Some games make moves on a player's behalf, like answering a shot from
--- their hidden fleet or dealing the next hand. They go out after a short
--- pause the game can set, if nothing changed.
+-- Some games make moves on a player's behalf, like showing cards or dealing
+-- the next hand. They go out after a short pause the game can set, if
+-- nothing changed.
 function AutoCheck()
     local seat = M.MySeat()
     local game = match and match.game
@@ -457,7 +524,8 @@ function M.BotCheck()
     thinker.job = {
         match = match, seq = match.seq, seat = seat, level = t.level, copy = copy,
         routine = coroutine.create(game.Bot),
-        readyAt = GetTime() + (game.botPace or BOT_DELAY) + math.random() * (game.botSpread or BOT_DELAY_SPREAD),
+        readyAt = GetTime() + (game.BotWait and game.BotWait(match.state) or game.botPace or BOT_DELAY)
+            + math.random() * (game.botSpread or BOT_DELAY_SPREAD),
     }
     thinker:Show()
 end
@@ -553,6 +621,11 @@ function M.Resign()
     if not match or match.result or not seat then
         return
     end
+    -- At practice, a game that plays on without a player still ends when you resign.
+    if Practice() and match.game.ResignResult then
+        Finish(match.game.ResignResult(match.state, seat))
+        return
+    end
     if not Practice() then
         local fields = { match.tableId, match.gameNumber, seat }
         ns.net.ToTable(MyTable(), "RESIGN", fields)
@@ -623,22 +696,23 @@ comm.On("MOVE", function(sender, _, _, id, gameNumber, seq, seat, move, hash)
     end
     Changed()
     local result = match.game.Result(match.state)
+    local hold = Hold()
     if result then
-        Finish(result)
-    elseif mine and match.game.Turn(match.state) == mine and not ns.GameShown() then
-        ns.GameSound("turn")
-    else
+        Finish(result, hold)
+    elseif mine and M.MyMove() and not ns.GameShown() then
+        Held(hold, function() ns.GameSound("turn") end)
+    elseif not match.game.quietMoves then
         ns.GameSound("move")
     end
 end)
 
 comm.On("MACK", function(sender, _, _, id, gameNumber, seq)
-    local pending = match and match.pending
-    if pending and match.tableId == id and tonumber(gameNumber) == match.gameNumber
-        and tonumber(seq) == pending.seq then
-        pending.need[sender:lower()] = nil
-        if next(pending.need) == nil then
-            match.pending = nil
+    if not match or match.tableId ~= id or tonumber(gameNumber) ~= match.gameNumber then return end
+    for _, pending in ipairs(match.pending or {}) do
+        if tonumber(seq) == pending.seq then
+            pending.need[sender:lower()] = nil
+            if next(pending.need) == nil then Done(pending) end
+            return
         end
     end
 end)

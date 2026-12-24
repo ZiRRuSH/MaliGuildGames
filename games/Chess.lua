@@ -113,8 +113,10 @@ local function Attacked(board, sq, by)
     return false
 end
 
+-- A lesson position can leave a king off the board; a side without one is never in check.
 local function InCheck(state, side)
-    return Attacked(state.board, state.kings[side], Other(side))
+    local king = state.kings[side]
+    return king ~= nil and Attacked(state.board, king, Other(side))
 end
 
 -- Move generation
@@ -331,7 +333,7 @@ function chess.Fen(state)
         state.ep and Name(state.ep) or "-", state.half, state.full }, " ")
 end
 
-function chess.FromFen(fen)
+function chess.FromFen(fen, kingless)
     local placement, side, rights, ep, half, full = fen:match("^(%S+) ([wb]) (%S+) (%S+) (%d+) (%d+)$")
     if not placement then
         return nil
@@ -375,7 +377,7 @@ function chess.FromFen(fen)
         if board[sq] == "K" then state.kings.w = sq end
         if board[sq] == "k" then state.kings.b = sq end
     end
-    if not state.kings.w or not state.kings.b then
+    if not kingless and (not state.kings.w or not state.kings.b) then
         return nil
     end
     return state
@@ -615,6 +617,50 @@ function chess.Restore(text)
         chess.Apply(state, seatToMove, uci)
     end
     return state
+end
+
+-- The chess school's positions. Kings are optional, nothing ends a game but checkmate or
+-- stalemate, and with stay a move gets no answer: the same side moves again, as when a
+-- piece clears the board of pawns.
+chess.PASS = "-"
+
+function chess.Lesson(fen)
+    local state = chess.FromFen(fen, true)
+    if not state then
+        return nil
+    end
+    state.whiteSeat = 1
+    state.inCheck = InCheck(state, state.side)
+    return state
+end
+
+function chess.LessonMove(state, uci, stay)
+    local m = Find(state, uci)
+    if not m then
+        return nil
+    end
+    local san = San(state, m, Legal(state))
+    local side = state.side
+    local captured = m.flag == "ep" and (side == "w" and "p" or "P") or state.board[m.to]
+    Make(state, m)
+    if captured ~= EMPTY then
+        table.insert(state.captured[side], captured)
+    end
+    if stay then
+        state.side, state.ep = side, nil
+    end
+    state.moves[#state.moves + 1] = uci
+    state.sans[#state.sans + 1] = san
+    -- The scoresheet shows the side that didn't answer with a dash.
+    if stay then state.sans[#state.sans + 1] = chess.PASS end
+    state.last = { from = m.from, to = m.to }
+    state.inCheck = InCheck(state, state.side)
+    state.result = nil
+    if state.kings[state.side] and #Legal(state) == 0 then
+        local stuck = state.side == "w" and 1 or 2
+        state.result = state.inCheck and { winner = 3 - stuck, reason = "checkmate" } or { draw = true, reason = "stalemate" }
+    end
+    return m, san
 end
 
 function chess.PieceAt(state, file, rank)

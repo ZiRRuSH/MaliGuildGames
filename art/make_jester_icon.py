@@ -1,4 +1,4 @@
-"""Mali Guild Games icon: a jester's cap in the Mali family style."""
+"""Mali's Tavern icon: a jester's cap in the Mali family style."""
 import math
 import sys
 from pathlib import Path

@@ -54,14 +54,17 @@ local offsets = setmetatable({}, { __mode = "k" })
 
 local function Layer(parent, level)
     for _, child in ipairs({ parent:GetChildren() }) do
-        local offset = offsets[child]
-        if not offset then
-            offset = math.max(1, math.min(child:GetFrameLevel() - parent:GetFrameLevel(), 15))
-            offsets[child] = offset
+        -- A dropdown menu keeps its own place above every window.
+        if not child.ownLayer then
+            local offset = offsets[child]
+            if not offset then
+                offset = math.max(1, math.min(child:GetFrameLevel() - parent:GetFrameLevel(), 15))
+                offsets[child] = offset
+            end
+            child:SetFrameStrata("DIALOG")
+            child:SetFrameLevel(level + offset)
+            Layer(child, level + offset)
         end
-        child:SetFrameStrata("DIALOG")
-        child:SetFrameLevel(level + offset)
-        Layer(child, level + offset)
     end
 end
 
@@ -119,6 +122,10 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
     button.label = ns.style.Text(button:CreateFontString(nil, "OVERLAY"), "GameFontHighlightSmall")
     button.label:SetPoint("LEFT", 9, 0)
     button.label:SetPoint("RIGHT", -25, 0)
+    button.icon = button:CreateTexture(nil, "ARTWORK")
+    button.icon:SetSize(18, 18)
+    button.icon:SetPoint("LEFT", 8, 0)
+    button.icon:Hide()
     button.label:SetJustifyH("LEFT")
     button.label:SetWordWrap(false)
     local arrow = button:CreateTexture(nil, "ARTWORK")
@@ -134,13 +141,17 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
         self.label:SetText(#list == 0 and "No choices available" or "Select...")
         local function Find(choices)
             for _, entry in ipairs(choices) do
-                if entry.value ~= nil and entry.value == value then return entry.fullLabel or entry.label end
+                if entry.value ~= nil and entry.value == value then return entry end
                 local found = entry.children and Find(entry.children)
                 if found then return found end
             end
         end
-        local text = Find(list)
-        if text then self.label:SetText(text) end
+        local found = Find(list)
+        if found then self.label:SetText(found.fullLabel or found.label) end
+        local icon = found and found.icon
+        self.icon:SetShown(icon ~= nil)
+        if icon then self.icon:SetTexture(icon) end
+        self.label:SetPoint("LEFT", icon and 32 or 9, 0)
     end
     function button:CloseFrom(level)
         for i = #menus, level, -1 do menus[i]:Hide() end
@@ -157,6 +168,7 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
         menu:EnableMouse(true)
         ns.ui.Skin(menu)
         menu.rows = {}
+        menu.ownLayer = true
         if level == 1 then
             menu.scroll = CreateFrame("ScrollFrame", nil, menu, "UIPanelScrollFrameTemplate")
             ns.style.Scroll(menu.scroll)
@@ -193,7 +205,11 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
         button:CloseFrom(level)
         if #list == 0 then list = { { label = "No choices available", disabled = true } } end
         local menu = Menu(level)
-        local fits = #list * 27 + 8 <= 280
+        -- Whatever raised the window since, the menu goes back on top of it.
+        menu:SetFrameStrata("FULLSCREEN_DIALOG")
+        menu:SetFrameLevel(200 + level * 10)
+        local tallest = button.maxHeight or 280
+        local fits = #list * 27 + 8 <= tallest
         local widest = 0
         for _, entry in ipairs(list) do
             button.measure:SetText(entry.label or "")
@@ -206,7 +222,7 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
             -- Match the button; grow only for a scrollbar or a label that wouldn't fit.
             menuWidth = math.max(width, math.ceil(widest) + 44 + (fits and 0 or 21))
         end
-        menu:SetSize(menuWidth, math.min(280, #list * 27 + 8))
+        menu:SetSize(menuWidth, math.min(tallest, #list * 27 + 8))
         if level == 1 then
             local bar = menu.scroll.ScrollBar
             if bar then bar:SetAlpha(fits and 0 or 1) end
@@ -236,6 +252,9 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
                 row.text:SetPoint("RIGHT", -22, 0)
                 row.text:SetJustifyH("LEFT")
                 row.text:SetWordWrap(false)
+                row.icon = row:CreateTexture(nil, "ARTWORK")
+                row.icon:SetSize(18, 18)
+                row.icon:SetPoint("LEFT", 8, 0)
                 row.arrow = row:CreateTexture(nil, "ARTWORK")
                 row.arrow:SetSize(10, 10)
                 row.arrow:SetPoint("RIGHT", -7, 0)
@@ -252,6 +271,9 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", 0, -(i - 1) * 27)
             row.text:SetText(entry.label)
+            row.icon:SetShown(entry.icon ~= nil)
+            if entry.icon then row.icon:SetTexture(entry.icon) end
+            row.text:SetPoint("LEFT", entry.icon and 32 or 7, 0)
             row.text:SetTextColor(entry.disabled and 0.45 or 0.9, entry.disabled and 0.45 or 0.88, entry.disabled and 0.45 or 0.84)
             row.arrow:SetShown(entry.children ~= nil)
             row:SetEnabled(not entry.disabled and not entry.header)

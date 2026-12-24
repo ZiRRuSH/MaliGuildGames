@@ -201,6 +201,59 @@ def wash(size=256):
     return Image.fromarray(out, "RGBA")
 
 
+
+def oval_glow(width, height, reach=150, inner=24, scale=0.5):
+    # Light around an oval table, fading out over `reach` px and in over `inner`
+    # px under the rail, so the felt (a little see-through) isn't washed out.
+    # The box is the table plus its reach on every side; the game stretches it there.
+    w, h = int((width + 2 * reach) * scale), int((height + 2 * reach) * scale)
+    y, x = np.mgrid[0:h, 0:w] + 0.5
+    px, py = (x - w / 2) / scale, (y - h / 2) / scale
+    a, b = 0.975 * width / 2, 0.92 * height / 2
+    f = (px / a) ** 2 + (py / b) ** 2 - 1
+    gx, gy = 2 * px / a ** 2, 2 * py / b ** 2
+    d = f / np.maximum(np.sqrt(gx ** 2 + gy ** 2), 1e-6)
+    outside = np.clip(1 - np.maximum(d, 0) / reach, 0, 1) ** 1.7
+    inside = np.clip(1 + d / inner, 0, 1) ** 2
+    return alpha_image(np.where(d > 0, outside, inside)).resize((256, 128), Image.LANCZOS)
+
+
+def oval_edge(width, height, reach=150, shadow=25, line=4):
+    # A dark outline just outside the rail and a soft shadow falling away from it,
+    # in the same box as the oval glow, so the light reads as coming from under the table.
+    w, h = width + 2 * reach, height + 2 * reach
+    y, x = np.mgrid[0:h, 0:w] + 0.5
+    px, py = x - w / 2, y - h / 2
+    a, b = 0.975 * width / 2, 0.92 * height / 2
+    f = (px / a) ** 2 + (py / b) ** 2 - 1
+    gx, gy = 2 * px / a ** 2, 2 * py / b ** 2
+    d = f / np.maximum(np.sqrt(gx ** 2 + gy ** 2), 1e-6)
+    soft = 0.89 * np.clip(1 - (d + 2) / shadow, 0, 1) ** 1.6
+    rim = np.clip(np.minimum(d + 1.25, line + 1.25 - d) / 1.5, 0, 1)
+    under = np.clip(1 + (d + 3) / 2.5, 0, 1)
+    return alpha_image(np.maximum(soft, rim) * under).resize((512, 256), Image.LANCZOS)
+
+
+def alpha_image(a):
+    out = np.zeros(a.shape + (4,), np.uint8)
+    out[..., :3] = 255
+    out[..., 3] = (np.clip(a, 0, 1) * 255).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
+def under(size=128, edge=40):
+    # A box of light with soft sides: cut into nine pieces, the middle stretches
+    # under a table and the edges keep the same fade at any size.
+    y, x = np.mgrid[0:size, 0:size] + 0.5
+    dx = np.maximum(np.maximum(edge - x, x - (size - edge)), 0) / edge
+    dy = np.maximum(np.maximum(edge - y, y - (size - edge)), 0) / edge
+    a = np.clip(1 - np.sqrt(dx ** 2 + dy ** 2), 0, 1) ** 2.2
+    out = np.zeros((size, size, 4), np.uint8)
+    out[..., :3] = 255
+    out[..., 3] = (a * 255).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
 def vignette(size=256):
     y, x = np.mgrid[0:size, 0:size]
     d = np.sqrt(((x - size / 2 + 0.5) / (size / 2)) ** 2 + ((y - size / 2 + 0.5) / (size / 2)) ** 2)
@@ -230,14 +283,15 @@ def oval_mask():
 PRINT_RECT = (70, 34, 592, 148)
 
 
-def felt_print(text="MALI  GAMES"):
+def felt_print(text="MALI\u2019S  TAVERN"):
     s = 4
     fw, fh = 732 * s, 430 * s
     layer = Image.new("L", (fw, fh), 0)
     font = ImageFont.truetype(POPPINS, 30 * s)
     cx, cy, rx, ry = 366 * s, 242 * s, 300 * s, 160 * s
     mean = (rx + ry) / 2
-    widths = [font.getlength(ch) + 9 * s for ch in text]
+    tight = [ch == "\u2019" or nxt == "\u2019" for ch, nxt in zip(text, text[1:] + " ")]
+    widths = [font.getlength(ch) + (3 if close else 9) * s for ch, close in zip(text, tight)]
     span = sum(widths) / mean
     angle = -math.pi / 2 - span / 2
     for ch, w in zip(text, widths):
@@ -268,7 +322,11 @@ def export(out):
     out.mkdir(parents=True, exist_ok=True)
     for name, fn in (("room-damask", damask), ("room-panel", panel), ("room-tufted", tufted),
                      ("room-planks", planks), ("room-stone", stone), ("room-stars", stars),
-                     ("room-sky", sky), ("room-glow", glow), ("room-wash", wash), ("room-vignette", vignette),
+                     ("room-sky", sky), ("room-glow", glow), ("room-wash", wash), ("room-under", under),
+                     ("room-oval-holdem", lambda: oval_glow(732, 430)),
+                     ("room-oval-cards", lambda: oval_glow(600, 400)),
+                     ("room-edge-holdem", lambda: oval_edge(732, 430)),
+                     ("room-edge-cards", lambda: oval_edge(600, 400)), ("room-vignette", vignette),
                      ("room-mask", oval_mask), ("room-print", felt_print)):
         path = out / (name + ".tga")
         if not name.startswith("room-"):

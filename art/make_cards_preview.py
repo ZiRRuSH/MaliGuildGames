@@ -8,20 +8,20 @@ from PIL import Image, ImageChops
 DECKS = {
     "classic": dict(face=(246, 240, 226), red=(186, 28, 40), black=(26, 26, 32), trim=(176, 138, 60),
                     steel=(206, 208, 216), glow=None),
-    "mali": dict(face=(38, 26, 56), red=(236, 92, 196), black=(214, 200, 246), trim=(160, 110, 230),
-                 steel=(196, 188, 222), glow=(200, 90, 240)),
+    "mali": dict(face=(34, 33, 38), red=(226, 66, 158), black=(120, 184, 255), trim=(186, 130, 255),
+                 steel=(196, 188, 222), glow="suit", glow_alpha=0.3, rim=(186, 130, 255)),
     "tavern": dict(face=(232, 212, 172), red=(150, 40, 28), black=(52, 36, 26), trim=(190, 140, 60),
                    steel=(200, 196, 188), glow=None),
-    "fel": dict(face=(22, 32, 20), red=(140, 236, 70), black=(222, 228, 200), trim=(110, 200, 60),
-                steel=(196, 206, 190), glow=(120, 240, 60)),
-    "frost": dict(face=(236, 244, 250), red=(176, 34, 76), black=(28, 46, 84), trim=(110, 170, 220),
-                  steel=(200, 214, 230), glow=None),
+    "fel": dict(face=(34, 33, 38), red=(255, 128, 50), black=(220, 146, 255), trim=(124, 186, 94),
+                steel=(196, 206, 190), glow="suit", glow_alpha=0.3, rim=(124, 186, 94)),
+    "frost": dict(face=(204, 220, 244), red=(172, 34, 130), black=(40, 42, 122), trim=(110, 170, 220),
+                  steel=(200, 214, 230), glow=(120, 176, 255), glow_alpha=0.45, rim=(110, 168, 226)),
 }
 SUITS = "cdhs"
 COURT = "JQK"
 SLOT_W, SLOT_H, PAD_X, PAD_Y, PER_ROW, PER_ATLAS = 146, 204, 9, 12, 7, 35
 GLOW_W, GLOW_H, GPAD_X, GPAD_Y, GPER_ROW = 73, 102, 4, 6, 14
-RING, PANEL, TRIM, STEEL, CAP, WORD = 52, 53, 54, 57, 60, 64
+RING, TRIM, STEEL, CAP, WORD = 52, 53, 56, 59, 63
 
 
 def tinted(img, color, alpha=1.0):
@@ -63,10 +63,7 @@ def layers_for(deck, code):
     color = st["red"] if code[1] in "dh" else st["black"]
     if rank in COURT:
         k = COURT.index(rank)
-        f = st["face"]
-        lift = 16 if sum(f) < 300 else 0
-        panel = tuple(int(v * 0.92 + lift) for v in f)
-        return [(PANEL, panel), (TRIM + k, st["trim"]), (40 + k * 4 + suit, color), (STEEL + k, st["steel"])], None
+        return [(TRIM + k, st["trim"]), (40 + k * 4 + suit, color), (STEEL + k, st["steel"])], None
     if rank == "A":
         return [(RING, st["trim"]), (36 + suit, color)], 36 + suit
     n = 10 if rank == "T" else int(rank)
@@ -78,9 +75,13 @@ def card(parts, deck, code, w):
     out = tinted(parts["face"].crop((64, 38, 192, 218)), st["face"])
     layers, glow = layers_for(deck, code)
     if glow is not None and st["glow"]:
-        out = add(out, glow_slot(parts, glow), st["glow"], 0.6)
+        color = (st["red"] if code[1] in "dh" else st["black"]) if st["glow"] == "suit" else st["glow"]
+        out = add(out, glow_slot(parts, glow), color, st.get("glow_alpha", 0.6))
     for index, color in layers:
         out.alpha_composite(tinted(slot(parts, index), color))
+    if st.get("rim"):
+        out.alpha_composite(tinted(parts["card-frame"], st["rim"], 0.32))
+        out.alpha_composite(tinted(parts["card-rim"], st["rim"], 0.9))
     return out.resize((int(w), int(w * 180 / 128)), Image.LANCZOS)
 
 
@@ -92,6 +93,8 @@ def load(folder):
     folder = Path(folder)
     parts = {name: Image.open(folder / f"{name}.tga").convert("RGBA")
              for name in ("face", "layers-a", "layers-b", "glow")}
+    for name in ("card-rim", "card-frame"):
+        parts[name] = Image.open(folder / f"{name}.tga").convert("RGBA").crop((64, 38, 192, 218))
     for deck in DECKS:
         parts["back-" + deck] = Image.open(folder / f"back-{deck}.tga").crop((64, 38, 192, 218))
     return parts

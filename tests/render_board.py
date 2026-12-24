@@ -29,6 +29,27 @@ def load(path):
     return cache[path]
 
 
+def Runs(text):
+    """Text with |cffRRGGBB colors and |T inline icons, as drawable runs."""
+    import re
+    runs, color = [], None
+    for part in re.split(r"(\|c[0-9a-fA-F]{8}|\|r|\|T[^|]*\|t)", text):
+        if not part:
+            continue
+        if part.startswith("|c"):
+            h = part[4:]
+            color = (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+        elif part == "|r":
+            color = None
+        elif part.startswith("|T"):
+            fields = part[2:-2].split(":")
+            tint = tuple(int(v) for v in fields[-3:]) if len(fields) >= 12 else (255, 255, 255)
+            runs.append(("icon", fields[0], tint))
+        else:
+            runs.append(("text", part, color))
+    return runs
+
+
 def render(dump, out, scale=2):
     lines = [l.rstrip("\n").split("|") for l in open(dump)]
     bw, bh = next((float(l[1]), float(l[2])) for l in lines if l[0] == "BOARD")
@@ -53,22 +74,29 @@ def render(dump, out, scale=2):
             elif path:
                 src = load(path)
                 c = [float(v) for v in coords.split(",")]
-                x0, x1, y0, y1 = c[0] * src.width, c[1] * src.width, c[2] * src.height, c[3] * src.height
-                box = (int(round(min(x0, x1))), int(round(min(y0, y1))), int(round(max(x0, x1))), int(round(max(y0, y1))))
-                piece = src.crop(box)
-                if x0 > x1:
-                    piece = piece.transpose(Image.FLIP_LEFT_RIGHT)
-                if y0 > y1:
-                    piece = piece.transpose(Image.FLIP_TOP_BOTTOM)
-                if c[1] - c[0] > 1 or c[3] - c[2] > 1:
-                    reps_x, reps_y = abs(c[1] - c[0]), abs(c[3] - c[2])
-                    tile = src
-                    big = Image.new("RGBA", (int(src.width * reps_x) + 1, int(src.height * reps_y) + 1))
-                    for i in range(int(reps_x) + 1):
-                        for j in range(int(reps_y) + 1):
-                            big.paste(tile, (i * src.width, j * src.height))
-                    piece = big.crop((0, 0, int(src.width * reps_x), int(src.height * reps_y)))
-                img = piece.resize((w, h), Image.LANCZOS)
+                if len(c) == 8:
+                    # corners given one by one (a turned piece of an atlas): UL, LL, UR, LR
+                    ulx, uly, llx, lly, urx, ury = (v * d for v, d in zip(c[:6], (src.width, src.height) * 3))
+                    sw, sh = max(1, w), max(1, h)
+                    img = src.transform((sw, sh), Image.AFFINE, ((urx - ulx) / sw, (llx - ulx) / sh, ulx,
+                                                                 (ury - uly) / sw, (lly - uly) / sh, uly), resample=Image.BILINEAR)
+                else:
+                    x0, x1, y0, y1 = c[0] * src.width, c[1] * src.width, c[2] * src.height, c[3] * src.height
+                    box = (int(round(min(x0, x1))), int(round(min(y0, y1))), int(round(max(x0, x1))), int(round(max(y0, y1))))
+                    piece = src.crop(box)
+                    if x0 > x1:
+                        piece = piece.transpose(Image.FLIP_LEFT_RIGHT)
+                    if y0 > y1:
+                        piece = piece.transpose(Image.FLIP_TOP_BOTTOM)
+                    if c[1] - c[0] > 1 or c[3] - c[2] > 1:
+                        reps_x, reps_y = abs(c[1] - c[0]), abs(c[3] - c[2])
+                        tile = src
+                        big = Image.new("RGBA", (int(src.width * reps_x) + 1, int(src.height * reps_y) + 1))
+                        for i in range(int(reps_x) + 1):
+                            for j in range(int(reps_y) + 1):
+                                big.paste(tile, (i * src.width, j * src.height))
+                        piece = big.crop((0, 0, int(src.width * reps_x), int(src.height * reps_y)))
+                    img = piece.resize((w, h), Image.LANCZOS)
             else:
                 continue
             a = np.array(img, float)
@@ -101,9 +129,11 @@ def render(dump, out, scale=2):
                 layer.paste(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGBA"), (x, y))
                 canvas = Image.alpha_composite(canvas, layer)
         else:
-            text, size, template, justify, color, sized = r[10].replace("!", "|"), float(r[11]), r[12], r[13], r[14], r[15]
+            text, size, template, justify, color, sized = r[10].replace("\x01", "|"), float(r[11]), r[12], r[13], r[14], r[15]
             import re
+            runs = Runs(text) if ("|T" in text or "|c" in text) else None
             text = re.sub(r"\|c[0-9a-fA-F]{8}", "", text).replace("|r", "")
+            text = re.sub(r"\|T[^|]*\|t", "  ", text)
             if not text:
                 continue
             if "Small" in template:
@@ -125,7 +155,13 @@ def render(dump, out, scale=2):
                 col = (128, 128, 128)
             d = ImageDraw.Draw(canvas)
             tw = d.textlength(text, font=font)
-            if sized == "1" and rr - l > 0:
+            # A text that doesn't wrap is cut short with an ellipsis, as the game does.
+            if sized == "2" and rr - l > 0 and tw > rr - l + scale and "|" not in text:
+                while len(text) > 1 and d.textlength(text + "...", font=font) > rr - l:
+                    text = text[:-1]
+                text = text.rstrip() + "..."
+                tw = d.textlength(text, font=font)
+            if sized in ("1", "2") and rr - l > 0:
                 if justify == "CENTER":
                     x = (l + rr) / 2 - tw / 2
                 elif justify == "RIGHT":
@@ -144,6 +180,44 @@ def render(dump, out, scale=2):
                 point = r[16]
                 top = t if "TOP" in point else (t - fh if "BOTTOM" in point else t - fh / 2)
             ty = top + fh * 0.805
+            if runs:
+                layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                ld = ImageDraw.Draw(layer)
+                cx = x
+                for kind, value, tint in runs:
+                    if kind == "text":
+                        c = tint or col
+                        ld.text((cx + scale, ty + scale), value, font=font, fill=(0, 0, 0, int(150 * alpha)), anchor="ls")
+                        ld.text((cx, ty), value, font=font, fill=tuple(c) + (int(255 * alpha),), anchor="ls")
+                        cx += ld.textlength(value, font=font)
+                    else:
+                        side = int(fh * 0.95)
+                        icon = load(value).resize((side, side))
+                        tinted = Image.new("RGBA", icon.size, tuple(tint) + (255,))
+                        tinted.putalpha(icon.split()[-1].point(lambda v: int(v * alpha)))
+                        layer.alpha_composite(tinted, (int(cx + scale), int(ty - side * 0.9)))
+                        cx += side + 2 * scale
+                canvas = Image.alpha_composite(canvas, layer)
+                continue
+            # A text with a width wraps at it, as the game does.
+            if sized == "1" and rr - l > 0 and tw > rr - l + scale:
+                lines, line = [], ""
+                for word in text.split(" "):
+                    trial = (line + " " + word).strip()
+                    if line and d.textlength(trial, font=font) > rr - l:
+                        lines.append(line)
+                        line = word
+                    else:
+                        line = trial
+                lines.append(line)
+                layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                ld = ImageDraw.Draw(layer)
+                for index, part in enumerate(lines):
+                    ly = ty + index * fh * 1.2
+                    ld.text((l + scale, ly + scale), part, font=font, fill=(0, 0, 0, int(150 * alpha)), anchor="ls")
+                    ld.text((l, ly), part, font=font, fill=col + (int(255 * alpha),), anchor="ls")
+                canvas = Image.alpha_composite(canvas, layer)
+                continue
             layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             stroke = int(scale) if "OUTLINE" in flags else 0
             if not stroke:

@@ -73,7 +73,6 @@ local function Evaluate(state)
     end
     return state.side == "w" and score or -score
 end
-chess.Evaluate = Evaluate
 
 local nodes, deadline, aborted, pause
 

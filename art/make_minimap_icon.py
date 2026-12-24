@@ -1,4 +1,4 @@
-"""Round minimap version of the Mali Guild Games icon: transparent corners,
+"""Round minimap version of the Mali's Tavern icon: transparent corners,
 so the button's own ring (drawn in game in the theme's border color) frames it."""
 import sys
 from pathlib import Path

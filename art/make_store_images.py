@@ -161,7 +161,7 @@ def lobby(out):
     W, H = 700, 540
     c = Canvas(W + 40, H + 40)
     x0, y0 = 20, 14
-    c.window(x0, y0, W, H, "Mali Guild Games")
+    c.window(x0, y0, W, H, "Mali's Tavern")
     M, SIDE, GAP = 14, 210, 16
     list_w = W - SIDE - M * 2 - GAP
     side = x0 + W - SIDE - M
@@ -174,8 +174,8 @@ def lobby(out):
 
     tables = [
         ("Mali's table", "Your table", "Chess", "Playing, 2 watching", ["Mali Gnosis", "Ithras Grimvalor"], "game-chess", True),
-        ("Thalia's table", None, "Checkers", "Open", ["Thalia Brightwater", None], "game-checkers", False),
-        ("Borin's table", None, "Four in a Row", "Playing", ["Borin Ashforge", "Kesh Duskwind"], "game-four", False),
+        ("Thalia's table", None, "Darts", "Open", ["Thalia Brightwater", None], "game-darts", False),
+        ("Borin's table", None, "Hold'em", "Playing", ["Borin Ashforge", "Kesh Duskwind"], "game-holdem", False),
     ]
     for i, (name, tag, game, state, seats, game_icon, mine) in enumerate(tables):
         ry = y0 + 86 + i * 60
@@ -369,146 +369,9 @@ def chess_image(out):
     compose(c, out / "2-chess.png")
 
 
-# Checkers
-
-CHECKERS = "..bb..bbwbb.bw....bw.w..w.ww.ww."
-
-
-def checkers_pos(n):
-    row = (n - 1) // 4
-    col = ((n - 1) % 4) * 2 + (1 if row % 2 == 0 else 0)
-    return row, col
-
-
-def checkers_window(c, x0, y0, board_key="mali", chat=True):
-    SQ, PAD, STRIP = 44, 12, 20
-    bw = PAD + SQ * 8 + PAD
-    bh = PAD + STRIP + 4 + SQ * 8 + 4 + STRIP + PAD
-    chat_h = 124 if chat else 0
-    W, H = bw + 28, bh + 48 + 78 + chat_h
-    c.window(x0, y0, W, H, "Checkers: Mali vs Ithras")
-    watchers(c, x0 + W - 86, y0 + 19, 1)
-    bx, by = x0 + 14, y0 + 48
-    c.panel(bx, by, bw, bh, alpha=178)
-    ax, ay = bx + PAD, by + PAD + STRIP + 4
-    light, dark, edge = (rgb(v) for v in BOARDS[board_key])
-    # Mali plays dark, so the board is turned to put her pieces at the bottom.
-    for r in range(8):
-        for col in range(8):
-            c.rect(ax + col * SQ, ay + r * SQ, SQ, SQ, fill=dark if (r + col) % 2 == 1 else light)
-    def cell(n):
-        row, col = checkers_pos(n)
-        return ax + (7 - col) * SQ + SQ / 2, ay + (7 - row) * SQ + SQ / 2
-    for n in (17, 14):
-        x, y = cell(n)
-        c.rect(x - SQ / 2, y - SQ / 2, SQ, SQ, fill=SECONDARY, alpha=82)
-    for n, p in enumerate(CHECKERS, start=1):
-        if p == ".":
-            continue
-        x, y = cell(n)
-        name = "checker-king" if p.isupper() else "checker-man"
-        piece(c, "checkers", name, p.lower() == "w", x, y, SQ - 6, edge)
-    x, y = cell(10)
-    c.icon("ring", x, y, SQ, edge, 0.95)
-    x, y = cell(17)
-    c.icon("disc", x, y, 12, light, 0.85)
-    for i in range(3):
-        piece(c, "checkers", "checker-man", True, ax + 10 + i * 16, ay + 8 * SQ + 4 + 10, 20, edge)
-    for i in range(4):
-        piece(c, "checkers", "checker-man", False, ax + 10 + i * 16, ay - 4 - 10, 20, edge)
-    if chat:
-        chat_panel(c, x0 + 14, y0 + H - 78 - 124 + 4, W - 28, [
-            ("Ithras Grimvalor", "oh no"),
-            ("Mali Gnosis", "hehe"),
-        ])
-    c.text(x0 + 18, y0 + H - 54, "A jump is required. Your turn.", 13, TEXT)
-    c.button(x0 + 14, y0 + H - 34, 90, "Resign")
-    c.button(x0 + 112, y0 + H - 34, 100, "Offer draw")
-    return W, H
-
-
-def checkers_image(out):
-    c = Canvas(460, 720)
-    checkers_window(c, 20, 14)
-    compose(c, out / "3-checkers.png")
-
-
-# Four in a Row
-
-FOUR = {}
-for (col, row), seat in {
-    (3, 1): 1, (4, 2): 1, (5, 3): 1, (6, 4): 1, (6, 1): 1, (7, 1): 1,
-    (4, 1): 2, (5, 1): 2, (5, 2): 2, (6, 2): 2, (6, 3): 2,
-}.items():
-    FOUR[(col, row)] = seat
-WIN = [(3, 1), (4, 2), (5, 3), (6, 4)]
-
-
-def four_window(c, x0, y0, chat=True):
-    CELL, DISC, PAD = 34, 26, 12
-    bw, bh = PAD * 2 + CELL * 7, PAD * 2 + CELL * 6
-    scale = 1.45
-    W = int(bw * scale) + 28
-    chat_h = 124 if chat else 0
-    H = int(bh * scale) + 48 + 78 + chat_h
-    c.window(x0, y0, W, H, "Four in a Row: Mali vs Borin")
-    watchers(c, x0 + W - 86, y0 + 19, 3)
-    bx, by = x0 + 14, y0 + 48
-    c.panel(bx, by, int(bw * scale), int(bh * scale), alpha=178)
-    partner = (108, 255, 154)
-    cell, disc = CELL * scale, DISC * scale
-    for col in range(1, 8):
-        for row in range(1, 7):
-            x = bx + PAD * scale + (col - 0.5) * cell
-            y = by + PAD * scale + (6 - row + 0.5) * cell
-            c.icon("disc", x, y, disc, (6, 6, 9))
-            c.icon("ring", x, y, disc, BORDER, 0.7)
-            seat = FOUR.get((col, row))
-            if seat == 1:
-                if (col, row) in WIN:
-                    c.icon("disc", x, y, disc * 1.45, ACCENT, 0.35)
-                c.icon("disc", x, y, disc, ACCENT)
-            elif seat == 2:
-                c.icon("disc", x, y, disc, partner, 0.28)
-                c.icon("ring", x, y, disc, partner)
-    if chat:
-        chat_panel(c, x0 + 14, y0 + H - 78 - 124 + 4, W - 28, [
-            ("Borin Ashforge", "gg"),
-            ("Mali Gnosis", "gg, again?"),
-            ("Borin Ashforge", "sure"),
-        ])
-    c.text(x0 + 18, y0 + H - 54, "You win! Rematch when you're ready.", 13, TEXT)
-    c.button(x0 + 14, y0 + H - 34, 90, "Rematch", active=True)
-    return W, H
-
-
-def four_image(out):
-    c = Canvas(440, 720)
-    four_window(c, 20, 14)
-    compose(c, out / "4-four-in-a-row.png")
-
-
-# All three together, with the logo
-
-def collage(out):
-    c = Canvas(1560, 860)
-    chess_window(c, 20, 120, chat=False)
-    checkers_window(c, 640, 150, board_key="walnut", chat=False)
-    four_window(c, 1080, 200, chat=False)
-    logo = Image.open(ROOT / "art" / "logo-mali-games-1024.png").convert("RGBA")
-    logo.thumbnail((360 * S, 110 * S))
-    c.image.alpha_composite(logo, (24 * S, 4 * S))
-    c.text(400, 52, "Chess, Checkers and Four in a Row to start, with more games on the way.", 17, TEXT)
-    c.text(400, 78, "Lobby, tables, chat, spectators, and Jester to practice against.", 14, DIM)
-    compose(c, out / "5-collage.png")
-
-
 if __name__ == "__main__":
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "store")
     out.mkdir(parents=True, exist_ok=True)
     lobby(out)
     chess_image(out)
-    checkers_image(out)
-    four_image(out)
-    collage(out)
     print("done")

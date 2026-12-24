@@ -10,7 +10,9 @@ import sys
 from pathlib import Path
 
 ADDON = Path(__file__).resolve().parent.parent
-WANTED = {"THANK": "thank", "CHARGE": "charge", "SIGH": "sigh", "CHEER": "cheer", "LAUGH": "laugh", "RASP": "rasp"}
+WANTED = {"THANK": "thank", "CHARGE": "charge", "SIGH": "sigh", "CHEER": "cheer", "LAUGH": "laugh", "RASP": "rasp",
+          "HELLO": "hello", "BYE": "bye", "YAWN": "yawn", "CONGRATULATE": "congratulate", "NOD": "nod", "NO": "no",
+          "CRY": "cry", "TRAIN": "train"}
 
 
 def main(text_csv, sound_csv):

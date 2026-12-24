@@ -1,9 +1,7 @@
-"""Table surfaces for the dice games: 256x256 TGA tiles that repeat without seams,
+"""Table surfaces for the card table's felt: 256x256 TGA tiles that repeat without seams,
 or one 512x256 picture for a surface that shouldn't repeat.
 
     python3 make_surfaces.py <out folder> [--preview]
-
-Also writes the shared tray shade, a die shadow and the goblin gear.
 """
 import math
 import sys
@@ -139,57 +137,16 @@ def ice(seed):
 
 
 SURFACES = {
-    "felt-green": {"label": "Tavern felt", "make": lambda: felt((38, 100, 62), 11), "edge": (20, 52, 32)},
-    "felt-crimson": {"label": "Crimson felt", "make": lambda: felt((122, 32, 40), 12), "edge": (62, 14, 20)},
-    "felt-blue": {"label": "Royal felt", "make": lambda: felt((34, 58, 120), 13), "edge": (16, 28, 66)},
-    "felt-violet": {"label": "Arcane felt", "make": lambda: felt((76, 44, 112), 14), "edge": (40, 22, 62)},
-    "goblin": {"label": "Goblin casino", "make": lambda: goblin_felt(15), "edge": (212, 170, 70)},
-    "oak": {"label": "Oak table", "make": oak, "edge": (48, 28, 16), "whole": True},
-    "felstone": {"label": "Fel-scorched stone", "make": lambda: fel_stone(23), "edge": (60, 150, 40)},
-    "sand": {"label": "Desert sand", "make": lambda: sand(27), "edge": (102, 76, 44)},
-    "ice": {"label": "Frozen lake", "make": lambda: ice(28), "edge": (150, 196, 224)},
+    "felt-green": {"label": "Tavern felt", "make": lambda: felt((38, 100, 62), 11)},
+    "felt-crimson": {"label": "Crimson felt", "make": lambda: felt((122, 32, 40), 12)},
+    "felt-blue": {"label": "Royal felt", "make": lambda: felt((34, 58, 120), 13)},
+    "felt-violet": {"label": "Arcane felt", "make": lambda: felt((76, 44, 112), 14)},
+    "goblin": {"label": "Goblin casino", "make": lambda: goblin_felt(15)},
+    "oak": {"label": "Oak table", "make": oak, "whole": True},
+    "felstone": {"label": "Fel-scorched stone", "make": lambda: fel_stone(23)},
+    "sand": {"label": "Desert sand", "make": lambda: sand(27)},
+    "ice": {"label": "Frozen lake", "make": lambda: ice(28)},
 }
-
-
-def shade():
-    """Dark toward the tray's rim, clear in the middle; stretched over the whole tray."""
-    n = 128
-    ys, xs = np.mgrid[0:n, 0:n].astype(float)
-    edge = np.minimum(np.minimum(xs, n - 1 - xs), np.minimum(ys, n - 1 - ys)) / (n / 2)
-    alpha = np.clip(1 - edge / 0.38, 0, 1) ** 1.8 * 200
-    image = np.zeros((n, n, 4), np.uint8)
-    image[..., 3] = alpha.astype(np.uint8)
-    return Image.fromarray(image, "RGBA")
-
-
-def die_shadow():
-    n = 64
-    mask = Image.new("L", (n * 4, n * 4), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([40, 40, n * 4 - 40, n * 4 - 40], radius=50, fill=150)
-    mask = mask.filter(ImageFilter.GaussianBlur(18)).resize((n, n), Image.LANCZOS)
-    image = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-    image.putalpha(mask)
-    return image
-
-
-def gear():
-    n, ss = 64, 4
-    big = n * ss
-    mask = Image.new("L", (big, big), 0)
-    d = ImageDraw.Draw(mask)
-    c = big / 2
-    teeth = 10
-    points = []
-    for k in range(teeth * 4):
-        a = k / (teeth * 4) * math.tau
-        r = 0.44 if (k % 4) in (1, 2) else 0.34
-        points.append((c + math.cos(a) * r * big, c + math.sin(a) * r * big))
-    d.polygon(points, fill=255)
-    d.ellipse([c - 0.14 * big, c - 0.14 * big, c + 0.14 * big, c + 0.14 * big], fill=0)
-    mask = mask.resize((n, n), Image.LANCZOS)
-    light = Image.new("RGBA", (n, n), (236, 196, 90, 0))
-    light.putalpha(mask.point(lambda v: int(v * 0.85)))
-    return light
 
 
 def export(out):
@@ -197,13 +154,10 @@ def export(out):
     for name, spec in SURFACES.items():
         pixels = np.clip(spec["make"](), 0, 255).astype(np.uint8)
         Image.fromarray(pixels, "RGB").save(out / f"{name}.tga")
-    shade().save(out / "shade.tga")
-    die_shadow().save(out / "die-shadow.tga")
-    gear().save(out / "gear.tga")
 
 
-def tray(out, name, dice_folder, width=292, height=208):
-    """The tray as the game draws it: tiled surface, shade, trim, dice with shadows."""
+def swatch(out, name, width=292, height=208):
+    """The surface as the felt draws it: tiled, or one picture cropped to fit."""
     tile = Image.open(out / f"{name}.tga").convert("RGBA")
     image = Image.new("RGBA", (width, height))
     if SURFACES[name].get("whole"):
@@ -212,25 +166,6 @@ def tray(out, name, dice_folder, width=292, height=208):
         for y in range(0, height, SIZE):
             for x in range(0, width, SIZE):
                 image.alpha_composite(tile, (x, y))
-    image.alpha_composite(Image.open(out / "shade.tga").resize((width, height), Image.BICUBIC))
-    if name == "goblin":
-        g = Image.open(out / "gear.tga").resize((26, 26), Image.LANCZOS)
-        for x, y in ((6, 6), (width - 32, 6), (6, height - 32), (width - 32, height - 32)):
-            image.alpha_composite(g, (x, y))
-    edge = SURFACES[name]["edge"]
-    ImageDraw.Draw(image).rectangle([0, 0, width - 1, height - 1], outline=edge + (255,), width=2)
-    shadow = Image.open(out / "die-shadow.tga")
-    sets = ["bone", "bone", "bone", "fel", "fel", "fel"]
-    faces = [1, 5, 5, 3, 1, 6]
-    for i in range(6):
-        col, row = i % 3, i // 3
-        x, y = 44 + col * 72, 12 + row * 66
-        image.alpha_composite(shadow.resize((60, 60)), (x - 2, y + 2))
-        image.alpha_composite(Image.open(dice_folder / f"{sets[i]}-{faces[i]}.tga").resize((50, 50), Image.LANCZOS), (x, y))
-    for i, (s, f) in enumerate((("classic", 1), ("classic", 1), ("shard", 5))):
-        x, y = 47 + i * 34, 170
-        image.alpha_composite(shadow.resize((34, 34)), (x - 2, y + 1))
-        image.alpha_composite(Image.open(dice_folder / f"{s}-{f}.tga").resize((28, 28), Image.LANCZOS), (x, y))
     return image
 
 
@@ -247,10 +182,8 @@ def preview(out, path):
     for i, name in enumerate(names):
         x, y = 24 + (i % cols) * (w + 24), 24 + (i // cols) * (h + 44)
         draw.text((x, y), SURFACES[name]["label"], fill=(232, 220, 250), font=font)
-        image = tray(out, name, root / "media" / "dice")
+        image = swatch(out, name)
         sheet.alpha_composite(image, (x, y + 26))
-        ImageDraw.Draw(sheet).text((x + 47, y + 26 + 154), "Set aside this turn", fill=(255, 210, 0), font=small,
-                                   stroke_width=1, stroke_fill=(0, 0, 0))
     sheet.convert("RGB").save(path)
 
 

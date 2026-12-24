@@ -12,6 +12,7 @@ local holdem = {
     minSeats = 2,
     turnHint = "Fold, check or call, or raise.",
     modes = { { "cash", "Casual" }, { "tourney", "Tournament" } },
+    modeLabel = "Style",
     tableRules = {
         { key = "chips", label = "Starting chips", short = "Chips", default = "1000",
           choices = { { "500", "500" }, { "1000", "1,000" }, { "2000", "2,000" }, { "5000", "5,000" } } },
@@ -28,7 +29,6 @@ local NAMES = { "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
 local PLURAL = { "Twos", "Threes", "Fours", "Fives", "Sixes", "Sevens", "Eights", "Nines", "Tens", "Jacks", "Queens",
     "Kings", "Aces" }
 local LEVEL_HANDS = 10
-local KEEP_DECKS = 2 * 24 * 3600
 local DEALER = 1
 
 holdem.RANKS, holdem.SUITS, holdem.LEVEL_HANDS = RANKS, SUITS, LEVEL_HANDS
@@ -439,18 +439,10 @@ end
 -- the cards and the salt. Showing cards that don't match the lock isn't a
 -- legal move, so nobody can show a hand they weren't dealt.
 
-local SALT = 8
-local CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
+local SALT = ns.dealer.SALT
 
 local function Lock(cards, salt, key)
-    local text = cards .. ":" .. salt .. ":" .. key
-    local a, b = 7, 11
-    for i = 1, #text do
-        local c = text:byte(i)
-        a = (a * 131 + c) % 16777213
-        b = (b * 257 + c * 7 + i) % 16777199
-    end
-    return string.format("%06x%06x", a, b)
+    return ns.dealer.Lock(cards, salt, key)
 end
 holdem.Lock = Lock
 
@@ -638,6 +630,19 @@ function holdem.Result(state)
     return state.result
 end
 
+function holdem.Out(state, seat)
+    return not Has(state.active, seat)
+end
+
+-- At practice, resigning ends the game: the biggest stack among the rest wins.
+function holdem.ResignResult(state, seat)
+    local best
+    for _, s in ipairs(state.active) do
+        if s ~= seat and (not best or state.stacks[s] > state.stacks[best]) then best = s end
+    end
+    return { winner = best, resigned = seat }
+end
+
 local REASONS = { chips = "Won every chip at the table.", alone = "Everyone else left." }
 
 function holdem.ResultReason(result)
@@ -659,50 +664,11 @@ end
 -- The dealer's deck ------------------------------------------------------------
 -- Kept on the dealer's own character, one per hand, and never sent.
 
-local function Decks()
-    ns.charDB = ns.charDB or {}
-    ns.charDB.holdem = ns.charDB.holdem or {}
-    return ns.charDB.holdem
-end
-
-local function DeckKey(state)
-    return HandKey(state)
-end
-
-local function Shuffled()
-    local deck = holdem.Deck()
-    for i = #deck, 2, -1 do
-        local j = math.random(i)
-        deck[i], deck[j] = deck[j], deck[i]
-    end
-    return table.concat(deck)
-end
-
-local function Salts()
-    local out = {}
-    for i = 1, holdem.seats * SALT do
-        local c = math.random(#CHARS)
-        out[i] = CHARS:sub(c, c)
-    end
-    return table.concat(out)
-end
-
-local function Prune(store)
-    local now = time and time() or 0
-    for k, entry in pairs(store) do
-        if now - (entry.at or 0) > KEEP_DECKS then store[k] = nil end
-    end
-    return now
-end
-
 -- The dealer shuffles once per hand, as it deals; a /reload finds the same deck again.
 function holdem.DealerDeck(state)
-    local decks = Decks()
-    local key = DeckKey(state)
-    if not decks[key] then
-        decks[key] = { cards = Shuffled(), salts = Salts(), at = Prune(decks) }
-    end
-    return decks[key].cards
+    return ns.dealer.Deck("holdem", HandKey(state), function()
+        return { cards = ns.dealer.Shuffled(holdem.Deck()), salts = ns.dealer.Salts(holdem.seats) }
+    end).cards
 end
 
 local function DealtIndex(state, seat)
@@ -713,23 +679,20 @@ end
 
 -- Cards the dealer sent this player privately, kept on their own character.
 local function Received()
-    ns.charDB = ns.charDB or {}
-    ns.charDB.holdemHole = ns.charDB.holdemHole or {}
-    return ns.charDB.holdemHole
+    return ns.dealer.Store("holdemHole")
 end
 
 function holdem.Receive(key, hand, seat, cards, salt)
     if not cards or not cards:match("^%w%w%w%w$") or not salt or #salt ~= SALT or not tonumber(seat) then
         return false
     end
-    local store = Received()
-    store[key .. "-" .. hand] = { seat = tonumber(seat), cards = cards, salt = salt, at = Prune(store) }
+    ns.dealer.Keep(Received(), key .. "-" .. hand, { seat = tonumber(seat), cards = cards, salt = salt })
     return true
 end
 
 -- What the dealer sends one player: their two cards and their salt.
 function holdem.Deal(state, seat)
-    local deck = Decks()[DeckKey(state)]
+    local deck = ns.dealer.Store("holdem")[HandKey(state)]
     local index = DealtIndex(state, seat)
     if not deck or not index then return nil end
     return deck.cards:sub(index * 4 - 3, index * 4), deck.salts and deck.salts:sub(index * SALT - SALT + 1, index * SALT)
@@ -739,7 +702,7 @@ end
 function holdem.Hole(state, seat)
     local cards, salt = holdem.Deal(state, seat)
     if cards then return cards, salt end
-    local mine = Received()[DeckKey(state)]
+    local mine = Received()[HandKey(state)]
     if mine and mine.seat == seat and DealtIndex(state, seat) then return mine.cards, mine.salt end
 end
 
@@ -751,7 +714,6 @@ local function BoardFrom(state)
     local start = #state.dealt * 2 + shown + burns
     return deck:sub(start * 2 + 1, (start + state.deal) * 2)
 end
-holdem.BoardFrom = BoardFrom
 
 function holdem.Automatic(state, seat)
     if state.result or holdem.Turn(state) ~= seat then return false end

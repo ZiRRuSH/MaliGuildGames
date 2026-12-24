@@ -409,5 +409,18 @@ Test("Jester: a harder Jester scores more", function()
     Check(hard > easy + 8, string.format("hard %.1f vs easy %.1f a dart", hard, easy))
 end)
 
+Test("resigning: out once dropped, and at practice the best of the rest wins", function()
+    local s = Game("501", 3)
+    s.scores = { 200, 140, 260 }
+    local result = darts.ResignResult(s, 1)
+    Check(result.winner == 2 and result.resigned == 1, "501: the lowest score left should win")
+    local c = Game("cricket", 3)
+    c.scores = { 0, 15, 40 }
+    Check(darts.ResignResult(c, 3).winner == 2, "cricket: the most points among the rest should win")
+    Check(not darts.Out(c, 2), "out before dropping")
+    darts.Drop(c, 2)
+    Check(darts.Out(c, 2) and not darts.Out(c, 1), "not out after dropping")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

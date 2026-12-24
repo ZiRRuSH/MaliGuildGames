@@ -10,6 +10,8 @@ local darts = {
     minSeats = 2,
     version = 2,
     modes = { { "301", "301" }, { "501", "501" }, { "cricket", "Cricket" }, { "cutthroat", "Cutthroat" } },
+    modeLabel = "Game",
+    defaultMode = "cricket",
     tableRules = {
         { key = "aim", label = "Aim speed", short = "Aim", default = "normal",
             choices = { { "easy", "Easy" }, { "normal", "Normal" }, { "hard", "Hard" } } },
@@ -31,8 +33,6 @@ local TARGETS = { 20, 19, 18, 17, 16, 15, 25 }
 local atan2 = math.atan2 or math.atan
 
 darts.ORDER, darts.TARGETS, darts.ROUNDS, darts.REACH = ORDER, TARGETS, ROUNDS, REACH
-darts.RINGS = { bull = BULL, outerBull = OUTER_BULL, tripleIn = TRIPLE_IN, tripleOut = TRIPLE_OUT,
-    doubleIn = DOUBLE_IN, doubleOut = DOUBLE_OUT }
 
 local function Cricket(state)
     return state.mode == "cricket" or state.mode == "cutthroat"
@@ -167,19 +167,22 @@ local function Win(state, seat, reason)
     state.result = { winner = seat, reason = reason }
 end
 
--- Out of rounds: the best score wins, then the most marks; otherwise it's a draw.
+-- How well a seat stands: the best score, then the most marks.
+local function Standing(state, seat)
+    local score = state.scores[seat]
+    if state.mode == "cricket" then
+        return score * 100 + MarkCount(state, seat)
+    elseif state.mode == "cutthroat" then
+        return -score * 100 + MarkCount(state, seat)
+    end
+    return -score
+end
+
+-- Out of rounds: the best standing wins; otherwise it's a draw.
 local function FinishOnRounds(state)
     local best, winners
     for _, seat in ipairs(state.active) do
-        local score = state.scores[seat]
-        local key
-        if state.mode == "cricket" then
-            key = score * 100 + MarkCount(state, seat)
-        elseif state.mode == "cutthroat" then
-            key = -score * 100 + MarkCount(state, seat)
-        else
-            key = -score
-        end
+        local key = Standing(state, seat)
         if not best or key > best then
             best, winners = key, { seat }
         elseif key == best then
@@ -387,6 +390,19 @@ function darts.Drop(state, seat)
         FinishOnRounds(state)
     end
     return state.result
+end
+
+function darts.Out(state, seat)
+    return not IsActive(state, seat)
+end
+
+-- At practice, resigning ends the game: whoever stands best among the rest wins.
+function darts.ResignResult(state, seat)
+    local best
+    for _, s in ipairs(state.active) do
+        if s ~= seat and (not best or Standing(state, s) > Standing(state, best)) then best = s end
+    end
+    return { winner = best, resigned = seat }
 end
 
 function darts.Result(state)
@@ -612,7 +628,8 @@ function darts.Load(text)
 end
 
 darts.rules = {
-    { "Throwing", "A line sweeps across the board: click to stop it. Then a second line sweeps up and down: click again. The dart flies where they cross, give or take a steady hand. Three darts a turn." },
+    { "Throwing", "A line sweeps across the board: click to stop it. Then a second line sweeps up and down: click again. The dart flies where they cross, give or take a little wobble. Three darts a turn." },
+    { "Wobble", "Nobody's hand is perfectly steady, so each dart lands a little off from where the lines cross. Usually it's only a hair, and at most a bit more than the width of the triple ring. Right by the bull, that's enough to drift in or out, so a near miss can still score and a perfect aim can still slip. After your second click, a glowing ring shows everywhere that dart could land." },
     { "The board", "The thin outer ring is a double, the thin middle ring a triple. The outer bull is 25 and the bullseye is 50, which also counts as a double." },
     { "301", "Start on 301 and count down to exactly zero. Nothing counts until you hit a double, and the last dart must be a double too. Going below zero, or leaving 1, is a bust: your score goes back to where the turn started." },
     { "501", "Start on 501 and count down to exactly zero, finishing on a double. Busts work the same as in 301, but any dart starts you scoring." },

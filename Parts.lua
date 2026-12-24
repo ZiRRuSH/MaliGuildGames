@@ -5,6 +5,7 @@ local parts = {}
 ns.parts = parts
 
 local REST = { 0.81, 0.78, 0.85 }
+local OPEN = { 0.93, 0.91, 0.87 }
 local painters = {}
 
 style.Configure({ default = "Mali" })
@@ -71,6 +72,8 @@ function parts.Icon(parent, name, size, role)
             color = parts.Legible(style.Color("accent"))
         elseif self.role == "border" then
             color = parts.Legible(style.Color("border"))
+        elseif self.role == "open" then
+            color = OPEN
         end
         self:SetVertexColor(color[1], color[2], color[3])
     end
@@ -81,6 +84,10 @@ end
 
 -- A first-initial circle in the player's class color.
 local TOKEN_DARK = { 0.06, 0.05, 0.08 }
+-- An open seat is the same everywhere: mint, whatever the theme or class colours.
+local MINT, MINT_MARK, EDGE = { 0.28, 0.93, 0.69 }, { 0.03, 0.16, 0.11 }, { 0.04, 0.12, 0.09 }
+-- An open seat's token is a little smaller than a player's, with a tight glow.
+local OPEN, HALO = 0.82, 1.32
 local avatars = setmetatable({}, { __mode = "k" })
 
 -- Accented capitals use the plain letter's token.
@@ -123,30 +130,51 @@ function parts.Avatar(parent, size)
     parts.Art(avatar.badgeRing, style.MEDIA .. "letters\\token-ring")
     avatar.letter = avatar:CreateTexture(nil, "ARTWORK", nil, 3)
     avatar.letter:SetAllPoints()
-    avatar.ring = parts.Icon(avatar, "ring", size, "border")
-    avatar.ring:SetPoint("CENTER")
+    -- The open-seat look: a soft mint halo and a dark edge around a mint token with a dark plus.
+    avatar.halo = avatar:CreateTexture(nil, "BACKGROUND", nil, 1)
+    local open = math.floor(size * OPEN + 0.5)
+    avatar.halo:SetSize(open * HALO, open * HALO)
+    avatar.halo:SetPoint("CENTER")
+    parts.Art(avatar.halo, style.MEDIA .. "lobby\\seat-halo")
+    avatar.halo:SetVertexColor(MINT[1], MINT[2], MINT[3], 0.75)
+    avatar.edge = avatar:CreateTexture(nil, "ARTWORK", nil, 0)
+    avatar.edge:SetSize(open + 3, open + 3)
+    avatar.edge:SetPoint("CENTER")
+    parts.Art(avatar.edge, style.MEDIA .. "lobby\\seat-edge")
+    avatar.edge:SetVertexColor(EDGE[1], EDGE[2], EDGE[3], 1)
+    avatar.plus = avatar:CreateTexture(nil, "ARTWORK", nil, 4)
+    avatar.plus:SetSize(math.floor(open * 0.62 + 0.5), math.floor(open * 0.62 + 0.5))
+    avatar.plus:SetPoint("CENTER")
+    parts.Art(avatar.plus, style.Icon("plus"))
+    avatar.plus:SetVertexColor(MINT_MARK[1], MINT_MARK[2], MINT_MARK[3], 1)
     avatars[avatar] = true
     function avatar:SetPlayer(name)
         self.name = name
+        self.halo:SetShown(not name)
+        self.edge:SetShown(not name)
+        self.plus:SetShown(not name)
+        self.disc:ClearAllPoints()
         if not name then
-            self.disc:Hide()
+            self.disc:SetSize(open, open)
+            self.disc:SetPoint("CENTER")
+            self.disc:Show()
+            self.disc:SetVertexColor(MINT[1], MINT[2], MINT[3], 1)
             self.badgeRing:Hide()
             self.letter:Hide()
-            self.ring:Show()
             return
         end
         local r, g, b = ns.ClassColor(name)
-        self.ring:Hide()
+        self.disc:SetAllPoints()
         self.disc:Show()
         self.letter:Show()
         parts.Art(self.letter, LetterArt(name))
         if ns.BadgeRings() then
-            self.disc:SetVertexColor(TOKEN_DARK[1], TOKEN_DARK[2], TOKEN_DARK[3])
+            self.disc:SetVertexColor(TOKEN_DARK[1], TOKEN_DARK[2], TOKEN_DARK[3], 1)
             self.badgeRing:SetVertexColor(r, g, b)
             self.badgeRing:Show()
             self.letter:SetVertexColor(r, g, b)
         else
-            self.disc:SetVertexColor(r, g, b)
+            self.disc:SetVertexColor(r, g, b, 1)
             self.badgeRing:Hide()
             self.letter:SetVertexColor(TOKEN_DARK[1], TOKEN_DARK[2], TOKEN_DARK[3])
         end
@@ -173,6 +201,46 @@ local function SeatAngles(count)
     return angles
 end
 
+-- An open seat lights up in the accent colour under the mouse.
+function parts.Mint(texture, alpha)
+    texture:SetVertexColor(MINT[1], MINT[2], MINT[3], alpha)
+end
+
+-- An open seat's halo brightens under the mouse, and so do a darts spot's footprints.
+function parts.LightSeat(seat, on)
+    seat.avatar.halo:SetVertexColor(MINT[1], MINT[2], MINT[3], on and 1 or 0.75)
+    if seat.prints then seat.prints:SetVertexColor(MINT[1], MINT[2], MINT[3], on and 1 or 0.8) end
+end
+
+-- Each game's own colour, behind its icon in the lobby list.
+local GAME_COLORS = {
+    holdem = { 0.16, 0.48, 0.27 }, spades = { 0.27, 0.29, 0.66 }, hearts = { 0.66, 0.17, 0.21 },
+    thirtyone = { 0.72, 0.5, 0.12 }, billiards = { 0.1, 0.48, 0.5 }, chess = { 0.46, 0.3, 0.18 },
+    darts = { 0.8, 0.38, 0.1 }, shuffleboard = { 0.62, 0.42, 0.16 },
+}
+
+-- What a table is and who's at it, shown over its picture.
+function parts.TableTip(owner, t, canSit, hint)
+    if not t then return end
+    local names, open = {}, 0
+    for _, seated in ipairs(t.seats) do
+        if seated then
+            names[#names + 1] = ns.IsMe(seated) and "You" or ns.FirstName(seated)
+        else
+            open = open + 1
+        end
+    end
+    local lines = { #names > 0 and table.concat(names, " vs ") or "Nobody seated yet" }
+    local rules = ns.TableRulesLabel(t.game, t.rules, t.mode)
+    if rules then lines[#lines + 1] = rules end
+    if open > 0 and canSit then
+        lines[#lines + 1] = (open == 1 and "1 seat open" or (open .. " seats open")) .. ", click one to sit."
+    end
+    if hint then lines[#lines + 1] = hint end
+    local game = ns.games[t.game]
+    ns.ui.Tip(owner, game and ns.GameLabel(t.game, t.mode) or "A game you don't have yet", table.concat(lines, "\n"))
+end
+
 -- A table seen from above: the game on the tabletop and a seat each side.
 -- Empty seats show a plus, and clicking one sits you down.
 function parts.TablePicture(parent, size)
@@ -191,36 +259,18 @@ function parts.TablePicture(parent, size)
     picture.game:SetPoint("CENTER")
     picture.seats = {}
     function picture:Paint()
-        local selection = style.Color("selection")
-        self.top:SetVertexColor(selection[1], selection[2], selection[3])
-        self.game:SetVertexColor(0.93, 0.9, 0.98)
+        local color = self.table and GAME_COLORS[self.table.game] or style.Color("selection")
+        self.top:SetVertexColor(color[1], color[2], color[3])
+        self.game:SetVertexColor(0.96, 0.94, 0.9)
     end
-    local function Tip(owner)
-        local t = picture.table
-        if not t then return end
-        local names, open = {}, 0
-        for _, seated in ipairs(t.seats) do
-            if seated then
-                names[#names + 1] = ns.IsMe(seated) and "You" or ns.FirstName(seated)
-            else
-                open = open + 1
-            end
-        end
-        local lines = { #names > 0 and table.concat(names, " vs ") or "Nobody seated yet" }
-        local rules = ns.TableRulesLabel(t.game, t.rules)
-        if rules then lines[#lines + 1] = rules end
-        if open > 0 and picture.canSit then
-            lines[#lines + 1] = (open == 1 and "1 seat open" or (open .. " seats open")) .. ", click one to sit."
-        end
-        local game = ns.games[t.game]
-        ns.ui.Tip(owner, game and ns.GameLabel(t.game, t.mode) or "A game you don't have yet", table.concat(lines, "\n"))
-    end
+    local function Tip(owner) parts.TableTip(owner, picture.table, picture.canSit) end
     picture:SetScript("OnEnter", Tip)
     picture:SetScript("OnLeave", function() GameTooltip:Hide() end)
     function picture:SetTable(t, onSeat)
         self.table, self.canSit = t, onSeat ~= nil
         local game = ns.games[t.game]
         parts.Art(self.game, style.Icon(game and game.icon or "table"))
+        self:Paint()
         local angles = SeatAngles(#t.seats)
         local seatSize = math.floor(size * (#t.seats > 2 and 0.26 or 0.34) + 0.5)
         for index, seated in ipairs(t.seats) do
@@ -236,10 +286,15 @@ function parts.TablePicture(parent, size)
                 seat.avatar = parts.Avatar(seat, seatSize)
                 seat.size = seatSize
                 seat.avatar:SetPoint("CENTER")
-                seat.plus = parts.Icon(seat, "plus", math.floor(seatSize * 0.6), "border")
-                seat.plus:SetPoint("CENTER")
-                seat:SetScript("OnEnter", Tip)
-                seat:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                seat.plus = seat.avatar.plus
+                seat:SetScript("OnEnter", function(self)
+                    parts.LightSeat(self, true)
+                    Tip(self)
+                end)
+                seat:SetScript("OnLeave", function(self)
+                    parts.LightSeat(self, false)
+                    GameTooltip:Hide()
+                end)
                 self.seats[index] = seat
             end
             local angle = math.rad(angles[index])
@@ -385,47 +440,114 @@ function parts.Menu(window, gear, width)
     style.Panel(menu)
     menu:Hide()
     menu:SetPoint("TOPRIGHT", gear, "BOTTOMRIGHT", 0, -4)
-    menu.width, menu.y, menu.refresh = width or 260, -10, {}
-    function menu:AddCheck(label, get, set)
+    menu.width, menu.refresh, menu.items = width or 260, {}, {}
+    -- Each row knows its height and how to place itself; a row with a "when"
+    -- shows only while it applies, and the rest close up around it.
+    local function Row(height, when, place, ...)
+        local row = { height = height, when = when, place = place, regions = { ... } }
+        menu.items[#menu.items + 1] = row
+        return row
+    end
+    function menu:AddCheck(label, get, set, when)
         local check = CreateFrame("CheckButton", nil, self, "UICheckButtonTemplate")
-        check:SetPoint("TOPLEFT", 8, self.y)
         style.Check(check)
         check:SetScript("OnClick", function(box) set(box:GetChecked() and true or false) end)
-        ns.ui.Label(self, label, 40, self.y - 9)
+        local text = ns.ui.Label(self, label, 40, 0)
+        Row(26, when, function(y)
+            check:SetPoint("TOPLEFT", 8, y)
+            text:SetPoint("TOPLEFT", 40, y - 9)
+        end, check, text)
         table.insert(self.refresh, function() check:SetChecked(get() and true or false) end)
-        self.y = self.y - 28
         return check
     end
-    function menu:AddDropdown(label, entries, get, set)
-        ns.ui.Label(self, label, 12, self.y - 2, "GameFontNormalSmall")
+    function menu:AddDropdown(label, entries, get, set, when)
+        local text = ns.ui.Label(self, label, 12, 0, "GameFontNormalSmall")
         local dropdown = ns.ui.Dropdown(self, self.width - 24, entries, get, set)
-        dropdown:SetPoint("TOPLEFT", 12, self.y - 18)
+        Row(48, when, function(y)
+            text:SetPoint("TOPLEFT", 12, y - 2)
+            dropdown:SetPoint("TOPLEFT", 12, y - 18)
+        end, text, dropdown)
         table.insert(self.refresh, function() dropdown:Update() end)
-        self.y = self.y - 52
         return dropdown
     end
-    function menu:AddDivider()
+    function menu:AddHeading(label)
+        local text = ns.ui.Label(self, label, 12, 0, "GameFontNormalSmall")
+        Row(20, nil, function(y) text:SetPoint("TOPLEFT", 12, y - 2) end, text)
+    end
+    function menu:AddDivider(when)
         local divider = self:CreateTexture(nil, "ARTWORK")
         divider:SetColorTexture(1, 1, 1, 0.08)
-        divider:SetPoint("TOPLEFT", 12, self.y - 2)
         divider:SetSize(self.width - 24, 1)
-        self.y = self.y - 8
+        Row(10, when, function(y) divider:SetPoint("TOPLEFT", 12, y - 4) end, divider)
     end
-    function menu:AddButton(label, onClick)
-        local button = parts.Button(self, label, 100)
-        button:SetPoint("TOPLEFT", 12, self.y)
+    -- A row that opens something: an icon, a title, a line about it, and a chevron.
+    function menu:AddEntry(label, detail, onClick, icon)
+        local button = CreateFrame("Button", nil, self)
+        button:SetSize(self.width - 16, 46)
+        button.back = button:CreateTexture(nil, "BACKGROUND")
+        button.back:SetAllPoints()
+        button.back:SetColorTexture(1, 1, 1, 0)
+        button.icon = button:CreateTexture(nil, "ARTWORK")
+        button.icon:SetSize(20, 20)
+        button.icon:SetPoint("LEFT", 10, 0)
+        button.icon:SetTexture(style.Icon(icon))
+        button.title = parts.Text(button, "GameFontHighlight")
+        button.title:SetPoint("TOPLEFT", 40, -7)
+        button.title:SetText(label)
+        button.detail = parts.Text(button, "GameFontHighlightSmall")
+        button.detail:SetPoint("TOPLEFT", 40, -26)
+        button.detail:SetPoint("RIGHT", -28, 0)
+        button.detail:SetWordWrap(false)
+        button.chevron = button:CreateTexture(nil, "ARTWORK")
+        button.chevron:SetSize(12, 12)
+        button.chevron:SetPoint("RIGHT", -10, 0)
+        button.chevron:SetTexture(style.Icon("chevron-right"))
+        button.chevron:SetVertexColor(0.7, 0.66, 0.76)
+        button:SetScript("OnEnter", function(b) b.back:SetColorTexture(1, 1, 1, 0.07) end)
+        button:SetScript("OnLeave", function(b) b.back:SetColorTexture(1, 1, 1, 0) end)
         button:SetScript("OnClick", function()
             self:Hide()
             onClick()
         end)
-        self.y = self.y - 34
+        Row(50, nil, function(y) button:SetPoint("TOPLEFT", 8, y) end, button)
+        table.insert(self.refresh, function()
+            local text, color, tint = detail()
+            button.detail:SetText(text)
+            color = color or { 0.75, 0.73, 0.8 }
+            button.detail:SetTextColor(color[1], color[2], color[3])
+            tint = tint or { 0.84, 0.81, 0.9 }
+            button.icon:SetVertexColor(tint[1], tint[2], tint[3])
+        end)
         return button
     end
+    function menu:AddButton(label, onClick)
+        local button = parts.Button(self, label, 100)
+        button:SetScript("OnClick", function()
+            self:Hide()
+            onClick()
+        end)
+        Row(34, nil, function(y) button:SetPoint("TOPLEFT", 12, y - 2) end, button)
+        return button
+    end
+    function menu:Layout()
+        local y = -10
+        for _, row in ipairs(self.items) do
+            local shown = not row.when or row.when()
+            for _, region in ipairs(row.regions) do region:SetShown(shown) end
+            if shown then
+                for _, region in ipairs(row.regions) do region:ClearAllPoints() end
+                row.place(y)
+                y = y - row.height
+            end
+        end
+        self:SetSize(self.width, -y + 6)
+    end
     function menu:Refresh()
+        self:Layout()
         for _, refresh in ipairs(self.refresh) do refresh() end
     end
     function menu:Finish()
-        self:SetSize(self.width, -self.y + 6)
+        self:Layout()
         style.Prime(self)
     end
     menu:HookScript("OnShow", function(self) self:Refresh() end)
@@ -447,8 +569,25 @@ function parts.OpenFlavor()
 end
 
 -- Chat uses the game's chat font, which covers every language players type in.
+-- The log sits at the bottom of the space it's given and is only as tall as the
+-- whole lines that fit, so the top line is never cut in half; callers place it
+-- like any frame, and the spare sliver stays empty above it.
 function parts.ChatLog(parent)
-    local log = CreateFrame("ScrollingMessageFrame", nil, parent)
+    local box = CreateFrame("Frame", nil, parent)
+    local log = CreateFrame("ScrollingMessageFrame", nil, box)
+    log.box = box
+    log:SetPoint("BOTTOMLEFT")
+    log:SetPoint("BOTTOMRIGHT")
+    log.SetPoint = function(_, ...) box:SetPoint(...) end
+    log.ClearAllPoints = function() box:ClearAllPoints() end
+    function log:Snap()
+        local _, size = self:GetFont()
+        local spacing = self.GetSpacing and self:GetSpacing()
+        local line = (size or 0) + (type(spacing) == "number" and spacing or 0)
+        local height = box:GetHeight() or 0
+        if line > 0 and height > 0 then self:SetHeight(math.max(line, math.floor(height / line) * line)) end
+    end
+    box:SetScript("OnSizeChanged", function() log:Snap() end)
     log:SetFontObject(ChatFontNormal)
     log:SetJustifyH("LEFT")
     log:SetFading(false)
@@ -589,15 +728,63 @@ function parts.Resizable(window, key, bounds, onResize)
         grip.icon.role = "rest"
         grip.icon:Paint()
     end)
-    grip:SetScript("OnMouseDown", function() window:StartSizing("BOTTOMRIGHT") end)
-    grip:SetScript("OnMouseUp", function()
-        window:StopMovingOrSizing()
+    -- The grip drags the size itself rather than leaving it to the game, which
+    -- could jump a window to a new size on the first click. The top left corner
+    -- stays put, and the size follows the mouse from where it was pressed.
+    local function Cursor()
+        local x, y = GetCursorPosition()
+        local scale = window:GetEffectiveScale()
+        return x / scale, y / scale
+    end
+    local function Resize()
+        local drag = grip.drag
+        local x, y = Cursor()
+        local b = window.bounds
+        local width = Clamp(drag.width + x - drag.x, b[1], math.max(b[1], math.min(drag.maxWidth, b[3])))
+        local height = Clamp(drag.height + drag.y - y, b[2], math.max(b[2], math.min(drag.maxHeight, b[4])))
+        if width ~= window:GetWidth() or height ~= window:GetHeight() then window:SetSize(width, height) end
+    end
+    local Finish
+    local function Drag()
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+            Finish()
+        else
+            Resize()
+        end
+    end
+    grip:SetScript("OnMouseDown", function(_, button)
+        if button and button ~= "LeftButton" then return end
+        local left, top = window:GetLeft(), window:GetTop()
+        if not left or not top then return end
+        window:ClearAllPoints()
+        window:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+        local x, y = Cursor()
+        local screen = UIParent:GetEffectiveScale() / window:GetEffectiveScale()
+        grip.drag = { x = x, y = y, width = window:GetWidth(), height = window:GetHeight(),
+            maxWidth = UIParent:GetWidth() * screen - left, maxHeight = top }
+        grip:SetScript("OnUpdate", Drag)
+    end)
+    -- Letting go ends it, and so does the window closing mid-drag.
+    function Finish()
+        local dragged = grip.drag ~= nil
+        grip.drag = nil
+        grip:SetScript("OnUpdate", nil)
         if ns.charDB then
             ns.charDB.sizes = ns.charDB.sizes or {}
             ns.charDB.sizes[key] = { math.floor(window:GetWidth() + 0.5), math.floor(window:GetHeight() + 0.5) }
         end
+        -- A window that keeps its place keeps the corner it was sized from.
+        local placed = dragged and window:GetScript("OnDragStop")
+        if placed then placed(window) end
         style.Resnap()
         onResize(true)
+    end
+    grip:SetScript("OnMouseUp", function()
+        if grip.drag then Resize() end
+        Finish()
+    end)
+    grip:SetScript("OnHide", function()
+        if grip.drag then Finish() end
     end)
     window.grip = grip
     window:HookScript("OnSizeChanged", function() onResize(false) end)

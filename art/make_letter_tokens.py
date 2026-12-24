@@ -172,14 +172,14 @@ def preview(path):
               fill=(214, 200, 240), font=title)
     rows = [("old", [("M", CLASS["Warlock"]), ("J", CLASS["Priest"])], "game-chess"),
             ("new", [("M", CLASS["Warlock"]), ("J", CLASS["Priest"])], "game-chess"),
-            ("new", [("M", CLASS["Warlock"]), None], "game-four")]
+            ("new", [("M", CLASS["Warlock"]), None], "game-darts")]
     for j, (kind, seats, game) in enumerate(rows):
         x = 20 + j * 290
         pic = table_picture(kind, seats, game)
         image.alpha_composite(pic, (x, y + 30))
         big = pic.resize((pic.width * 3, pic.height * 3), Image.NEAREST)
         image.alpha_composite(big, (x + 70, y + 30))
-        caption = {0: "Now", 1: "New: chess table", 2: "New: Four in a Row, empty seat"}[j]
+        caption = {0: "Now", 1: "New: chess table", 2: "New: darts, empty seat"}[j]
         draw.text((x, y + 210), caption, fill=(150, 140, 170), font=label)
     image.convert("RGB").save(path)
 

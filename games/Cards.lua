@@ -22,27 +22,38 @@ local function RGB(r, g, b)
     return { r / 255, g / 255, b / 255 }
 end
 
+-- Lounge and Eldritch are dark decks: a charcoal face, a rim in the room's colour
+-- and pips that glow in their own suit's colour. Celestial is pearl, with a gold rim.
+-- Lounge and Celestial tables have rails of their own (railArt, coloured, not tinted),
+-- their own studs or none, and the Lounge's print glows. The Tavern plays on a dark
+-- striped wood tabletop with the name inlaid in pale wood.
 local DECKS = {
-    classic = { name = "Classic", face = RGB(246, 240, 226), red = RGB(186, 28, 40), black = RGB(26, 26, 32),
+    classic = { name = "Card Room", face = RGB(246, 240, 226), red = RGB(186, 28, 40), black = RGB(26, 26, 32),
         trim = RGB(176, 138, 60), steel = RGB(206, 208, 216), rail = RGB(150, 92, 52), line = RGB(196, 150, 70),
         stitch = RGB(226, 204, 166), stud = RGB(220, 176, 92), shine = 0.4, felt = "felt-green",
-        room = "cardroom", print = RGB(232, 226, 170) },
-    mali = { name = "Mali", face = RGB(38, 26, 56), red = RGB(236, 92, 196), black = RGB(214, 200, 246),
-        trim = RGB(160, 110, 230), steel = RGB(196, 188, 222), glow = RGB(200, 90, 240), rail = RGB(40, 36, 46),
-        line = RGB(170, 90, 230), stitch = RGB(176, 118, 236), stud = RGB(204, 198, 220), shine = 0.38,
-        felt = "felt-violet", room = "lounge", print = RGB(215, 190, 255) },
+        room = "cardroom", print = RGB(232, 226, 170), railArt = "rail-classic", printArt = "room-print-gold",
+        printAlpha = 0.9 },
+    mali = { name = "Lounge", face = RGB(34, 33, 38), red = RGB(226, 66, 158), black = RGB(120, 184, 255),
+        trim = RGB(186, 130, 255), steel = RGB(196, 188, 222), glow = "suit", glowAlpha = 0.3,
+        rim = RGB(186, 130, 255), rail = RGB(40, 36, 46),
+        line = RGB(170, 90, 230), stitch = RGB(232, 172, 236), stud = RGB(204, 198, 220), shine = 0.18,
+        felt = "lounge-velvet", room = "lounge", print = RGB(255, 110, 210), printGlow = true, printAlpha = 0.35,
+        railArt = "rail-mali", studs = false },
     tavern = { name = "Tavern", face = RGB(232, 212, 172), red = RGB(150, 40, 28), black = RGB(52, 36, 26),
         trim = RGB(190, 140, 60), steel = RGB(200, 196, 188), rail = RGB(176, 122, 74), line = RGB(200, 150, 70),
-        stitch = RGB(242, 222, 182), stud = RGB(196, 136, 80), shine = 0.35, felt = "goblin",
-        room = "tavern", print = RGB(255, 225, 170) },
-    fel = { name = "Fel", face = RGB(22, 32, 20), red = RGB(140, 236, 70), black = RGB(222, 228, 200),
-        trim = RGB(110, 200, 60), steel = RGB(196, 206, 190), glow = RGB(120, 240, 60), rail = RGB(58, 62, 52),
+        stitch = RGB(242, 222, 182), stud = RGB(196, 136, 80), shine = 0.35, felt = "ebony",
+        room = "tavern", print = RGB(226, 196, 150), printAlpha = 0.3 },
+    fel = { name = "Eldritch", face = RGB(34, 33, 38), red = RGB(255, 128, 50), black = RGB(220, 146, 255),
+        trim = RGB(124, 186, 94), steel = RGB(196, 206, 190), glow = "suit", glowAlpha = 0.3,
+        rim = RGB(124, 186, 94), rail = RGB(58, 62, 52),
         line = RGB(110, 220, 60), stitch = RGB(140, 226, 96), stud = RGB(138, 146, 150), shine = 0.45,
         felt = "felstone", room = "felden", print = RGB(170, 240, 130) },
-    frost = { name = "Frost", face = RGB(236, 244, 250), red = RGB(176, 34, 76), black = RGB(28, 46, 84),
-        trim = RGB(110, 170, 220), steel = RGB(200, 214, 230), rail = RGB(176, 196, 214), line = RGB(230, 240, 250),
-        stitch = RGB(244, 250, 255), stud = RGB(228, 234, 244), shine = 0.3, felt = "ice",
-        room = "terrace", print = RGB(230, 240, 255) },
+    frost = { name = "Celestial", face = RGB(244, 238, 228), red = RGB(178, 40, 112), black = RGB(52, 40, 124),
+        trim = RGB(206, 168, 84), steel = RGB(214, 214, 226), glow = RGB(190, 150, 255), glowAlpha = 0.3,
+        rim = RGB(206, 172, 96), rail = RGB(176, 196, 214), line = RGB(230, 240, 250),
+        stitch = RGB(244, 250, 255), stud = RGB(230, 236, 250), shine = 0.35, felt = "starfield",
+        room = "terrace", print = RGB(220, 226, 255), printAlpha = 0.28,
+        railArt = "rail-frost", noStitch = true, studArt = "stud-star" },
 }
 local ORDER = { "classic", "mali", "tavern", "fel", "frost" }
 
@@ -50,8 +61,9 @@ function cards.Deck(key)
     return DECKS[key] or DECKS.classic
 end
 
-function cards.DeckChoices()
-    local list = {}
+-- The decks by their rooms' names; with match, "Match the room" comes first.
+function cards.DeckChoices(match)
+    local list = match and { { "room", "Match the room" } } or {}
     for _, key in ipairs(ORDER) do list[#list + 1] = { key, DECKS[key].name } end
     return list
 end
@@ -60,14 +72,14 @@ end
 -- A card is its face plus up to five layers that each cover the whole card,
 -- every one tinted by the deck. The layers come from two atlases in the order
 -- art/make_cards.py packs them: the number cards, the aces, the picture cards
--- in each suit, then the ace's ring, the picture panel, trim and steel for the
--- jack, queen and king, the joker's cap and bells, and the word JOKER.
+-- in each suit, then the ace's ring, trim and steel for the jack, queen and
+-- king, the joker's cap and bells, and the word JOKER.
 
 local SUIT_INDEX = { c = 0, d = 1, h = 2, s = 3 }
 local COURT_INDEX = { J = 0, Q = 1, K = 2 }
 local SLOT_W, SLOT_H, PAD_X, PAD_Y, PER_ROW, PER_ATLAS = 146, 204, 9, 12, 7, 35
 local GLOW_W, GLOW_H, GPAD_X, GPAD_Y, GPER_ROW = 73, 102, 4, 6, 14
-local RING, PANEL, TRIM, STEEL, CAP, WORD = 52, 53, 54, 57, 60, 64
+local RING, TRIM, STEEL, CAP, WORD = 52, 53, 56, 59, 63
 local LAYERS = 5
 
 local function Slot(texture, index)
@@ -139,10 +151,14 @@ function cards.New(parent, width)
     for i = 1, LAYERS do card.layers[i] = Texture("ARTWORK", i) end
     card.back = Texture("OVERLAY", 0)
     card.back:SetTexCoord(FACE[1], FACE[2], FACE[3], FACE[4])
-    card.shade = Texture("OVERLAY", 1, "face")
+    card.shade = Texture("OVERLAY", 3, "face")
     card.shade:SetTexCoord(FACE[1], FACE[2], FACE[3], FACE[4])
     card.shade:SetVertexColor(0, 0, 0, 0)
-    card.all = { card.halo, card.shadow, card.face, card.glow, card.back, card.shade }
+    card.frame = Texture("ARTWORK", 6, "card-frame")
+    card.frame:SetTexCoord(FACE[1], FACE[2], FACE[3], FACE[4])
+    card.rim = Texture("OVERLAY", 2, "card-rim")
+    card.rim:SetTexCoord(FACE[1], FACE[2], FACE[3], FACE[4])
+    card.all = { card.halo, card.shadow, card.face, card.glow, card.back, card.shade, card.rim, card.frame }
     for _, texture in ipairs(card.layers) do card.all[#card.all + 1] = texture end
 
     local function Use(i, index, color)
@@ -158,6 +174,12 @@ function cards.New(parent, width)
         for _, texture in ipairs(self.layers) do texture:Hide() end
         self.glow:Hide()
         Tint(self.face, deck.face)
+        self.rim:SetShown(deck.rim ~= nil)
+        self.frame:SetShown(deck.rim ~= nil and code ~= nil)
+        if deck.rim then
+            Tint(self.rim, deck.rim, 0.9)
+            Tint(self.frame, deck.rim, 0.32)
+        end
         parts.Art(self.back, MEDIA .. "back-" .. (DECKS[deckKey] and deckKey or "classic"))
         self.down = code == nil
         if code == "BJ" or code == "LJ" then
@@ -172,12 +194,9 @@ function cards.New(parent, width)
             local glow
             if COURT_INDEX[rank] then
                 local k = COURT_INDEX[rank]
-                local f = deck.face
-                local lift = f[1] + f[2] + f[3] < 300 / 255 and 16 / 255 or 0
-                Use(1, PANEL, { f[1] * 0.92 + lift, f[2] * 0.92 + lift, f[3] * 0.92 + lift })
-                Use(2, TRIM + k, deck.trim)
-                Use(3, 40 + k * 4 + suit, color)
-                Use(4, STEEL + k, deck.steel)
+                Use(1, TRIM + k, deck.trim)
+                Use(2, 40 + k * 4 + suit, color)
+                Use(3, STEEL + k, deck.steel)
             elseif rank == "A" then
                 Use(1, RING, deck.trim)
                 Use(2, 36 + suit, color)
@@ -189,7 +208,7 @@ function cards.New(parent, width)
             end
             if glow and deck.glow then
                 GlowSlot(self.glow, glow)
-                Tint(self.glow, deck.glow, 0.6)
+                Tint(self.glow, deck.glow == "suit" and color or deck.glow, deck.glowAlpha or 0.6)
                 self.glow:Show()
             end
         end
@@ -360,7 +379,9 @@ end
 function cards.Letter(text, size, outline)
     if text.cardSize == size and text.cardOutline == outline then return end
     text.cardSize, text.cardOutline = size, outline
-    if not text:SetFont(cards.FONT, size, outline and "OUTLINE" or "") then
+    local flags = outline and "OUTLINE" or ""
+    style.OwnFont(text, cards.FONT, size, flags)
+    if not text:SetFont(cards.FONT, size, flags) then
         text:SetFontObject(GameFontHighlight)
     end
 end
@@ -470,7 +491,19 @@ end
 
 -- An oval card table: the felt, the padded rail with its studs, and the room
 -- around it painted over the felt's corners.
-function cards.Table(parent, width, height)
+-- The crown is drawn to be worn on a 30px ring (art/make_crown.py prints these):
+-- its band sits on the ring's top-left, tipped back. A ring of another size scales it.
+local CROWN_SIZE, CROWN_X, CROWN_Y = 29.6, -12.2, 17.4
+
+function cards.WearCrown(texture, ring, ringSize)
+    local k = (ringSize or 30) / 30
+    texture:SetSize(CROWN_SIZE * k, CROWN_SIZE * k)
+    texture:ClearAllPoints()
+    texture:SetPoint("CENTER", ring, "CENTER", CROWN_X * k, CROWN_Y * k)
+    parts.Art(texture, MEDIA .. "crown")
+end
+
+function cards.Table(parent, width, height, studSize)
     local tbl = CreateFrame("Frame", nil, parent)
     tbl:SetSize(width, height)
     tbl.felt = tbl:CreateTexture(nil, "BACKGROUND", nil, -6)
@@ -512,6 +545,7 @@ function cards.Table(parent, width, height)
         parts.Art(rail, MEDIA .. "rail")
         parts.Art(shine, MEDIA .. "rail-shine")
         parts.Art(stitch, MEDIA .. "rail-stitch")
+        rail.quarter = quarter
         tbl.surround[i], tbl.rail[i], tbl.trim[i], tbl.shadow[i] = surround, rail, trim, shadow
         tbl.shine[i], tbl.stitch[i] = shine, stitch
     end
@@ -521,27 +555,55 @@ function cards.Table(parent, width, height)
     for i = 1, STUDS do
         local stud = tbl:CreateTexture(nil, "BORDER", nil, 3)
         local a = (i - 0.5) / STUDS * math.pi * 2
-        stud:SetSize(8, 8)
+        stud:SetSize(studSize or 8, studSize or 8)
         stud:SetPoint("CENTER", tbl, "CENTER", math.cos(a) * rx, math.sin(a) * ry)
         parts.Art(stud, MEDIA .. "stud")
         tbl.studs[i] = stud
     end
 
-    function tbl:Apply(deckKey, surface, open)
-        local deck = cards.Deck(deckKey)
+    -- lookKey: whose table this is, a deck's key for its rail, studs and lettering.
+    -- felt: the top, its own felt unless a plain one goes in its place.
+    function tbl:Apply(lookKey, felt, open)
+        local look = cards.Deck(lookKey)
         local room = style.Color("background")
         local masked = open and self.mask ~= nil
+        local art = look.railArt or "rail"
         for i = 1, 4 do
+            local rail = self.rail[i]
             self.surround[i]:SetShown(not masked)
             self.surround[i]:SetVertexColor(room[1], room[2], room[3], 1)
-            Tint(self.rail[i], deck.rail)
-            self.shine[i]:SetVertexColor(1, 1, 1, deck.shine)
-            Tint(self.stitch[i], deck.stitch)
-            Tint(self.trim[i], deck.line)
+            if rail.art ~= art then
+                rail.art = art
+                parts.Art(rail, MEDIA .. art)
+                rail:SetTexCoord(rail.quarter[2], rail.quarter[3], rail.quarter[4], rail.quarter[5])
+            end
+            if look.railArt then rail:SetVertexColor(1, 1, 1, 1) else Tint(rail, look.rail) end
+            self.shine[i]:SetVertexColor(1, 1, 1, look.shine)
+            self.stitch[i]:SetShown(not look.noStitch)
+            Tint(self.stitch[i], look.stitch)
+            Tint(self.trim[i], look.line)
         end
-        for _, stud in ipairs(self.studs) do Tint(stud, deck.stud) end
-        self.print:SetVertexColor(deck.print[1], deck.print[2], deck.print[3], 0.2)
-        local key = surface ~= "deck" and surface or deck.felt
+        local studArt = look.studArt or "stud"
+        for _, stud in ipairs(self.studs) do
+            stud:SetShown(look.studs ~= false)
+            if stud.art ~= studArt then
+                stud.art = studArt
+                parts.Art(stud, MEDIA .. studArt)
+            end
+            Tint(stud, look.stud)
+        end
+        local printArt = look.printArt or "room-print"
+        if self.print.art ~= printArt then
+            self.print.art = printArt
+            parts.Art(self.print, MEDIA .. printArt)
+        end
+        self.print:SetBlendMode(look.printGlow and "ADD" or "BLEND")
+        if look.printArt then
+            self.print:SetVertexColor(1, 1, 1, look.printAlpha or 1)
+        else
+            self.print:SetVertexColor(look.print[1], look.print[2], look.print[3], look.printAlpha or 0.2)
+        end
+        local key = felt or look.felt
         ns.SurfacePaint(self.felt, key, width, height, key:find("^felt") ~= nil)
     end
 
@@ -559,13 +621,16 @@ local function Letters(text)
     return list
 end
 
-function cards.Glide(parent)
+-- set picks the sheets: the outlined Poppins by default, or ns.chalkGlyphs.
+-- A chalk letter that comes up again in the same words uses its second hand.
+function cards.Glide(parent, set)
     local glide = CreateFrame("Frame", nil, parent)
     glide.letters = {}
     glide.color = { 1, 1, 1 }
 
     function glide:SetText(text, size)
-        local font = ns.glyphs and ns.glyphs[size]
+        local sheets = set or ns.glyphs
+        local font = sheets and sheets[size]
         if not font or not text then return false end
         local list = Letters(text)
         for _, ch in ipairs(list) do
@@ -573,8 +638,12 @@ function cards.Glide(parent)
         end
         local scale = size / font.drawn
         local pen = 0
+        local seen = {}
         for i, ch in ipairs(list) do
             local place = font.letters[ch]
+            seen[ch] = (seen[ch] or 0) + 1
+            local x, y = place[1], place[2]
+            if place[5] and seen[ch] % 2 == 0 then x, y = place[5], place[6] end
             local letter = self.letters[i]
             if not letter then
                 letter = self:CreateTexture(nil, "OVERLAY")
@@ -583,8 +652,7 @@ function cards.Glide(parent)
                 self.letters[i] = letter
             end
             parts.Art(letter, MEDIA .. font.sheet)
-            letter:SetTexCoord(place[1] / font.width, (place[1] + place[3]) / font.width,
-                place[2] / font.height, (place[2] + font.cell) / font.height)
+            letter:SetTexCoord(x / font.width, (x + place[3]) / font.width, y / font.height, (y + font.cell) / font.height)
             letter:SetSize(place[3] * scale, font.cell * scale)
             letter:ClearAllPoints()
             letter:SetPoint("TOPLEFT", self, "TOPLEFT", pen - font.pad * scale, font.top * scale)
@@ -609,11 +677,12 @@ end
 
 -- Rooms ------------------------------------------------------------------------
 
--- The room behind a card table: a wall that repeats, maybe a lower panel and a
--- moulding, lamps that flicker, a pool of light on the table and dark edges.
--- Places are fractions of the room's width and height.
+-- The room behind a game: a wall that repeats, maybe a lower panel and a
+-- moulding, lamps, a pool of light behind the table and dark edges. Places are
+-- fractions of the room's width and height. light: how the lights move, "pulse"
+-- (everything breathes slowly) or "candle" (the wall lamps flicker); steady without.
 local ROOMS = {
-    cardroom = { name = "Card room", wall = "room-damask", size = 112, tint = RGB(150, 150, 150),
+    cardroom = { name = "Card Room", wall = "room-damask", size = 112, tint = RGB(150, 150, 150),
         lower = { tile = "room-panel", size = 150, from = 0.6, tint = RGB(150, 150, 150) },
         moulding = RGB(150, 112, 58),
         lamps = { { 0.11, 0.25, RGB(255, 196, 120) }, { 0.89, 0.25, RGB(255, 196, 120) } },
@@ -621,32 +690,93 @@ local ROOMS = {
     lounge = { name = "Lounge", wall = "room-tufted", size = 128, tint = RGB(160, 160, 160),
         lamps = { { 0.08, 0.72, RGB(255, 140, 220) }, { 0.92, 0.72, RGB(255, 140, 220) } },
         haze = { 0.5, 1.05, 1.3, 0.5, RGB(220, 90, 230), 0.35 },
-        pool = RGB(200, 120, 255), poolAlpha = 0.3, vignette = 0.85 },
+        pool = RGB(200, 120, 255), poolAlpha = 0.3, vignette = 0.85, light = "pulse" },
     tavern = { name = "Tavern", wall = "room-planks", size = 192, tint = RGB(150, 150, 150),
         moulding = RGB(96, 60, 34), mouldingAt = 0.63,
         lamps = { { 0.1, 0.2, RGB(255, 170, 80) }, { 0.9, 0.2, RGB(255, 170, 80) } },
-        pool = RGB(255, 190, 120), poolAlpha = 0.32, vignette = 0.8 },
-    felden = { name = "Fel den", wall = "room-stone", size = 160, tint = RGB(92, 112, 96),
+        pool = RGB(255, 190, 120), poolAlpha = 0.32, vignette = 0.8, light = "candle" },
+    felden = { name = "Eldritch", wall = "room-stone", size = 160, tint = RGB(92, 112, 96),
         lamps = { { 0.08, 0.72, RGB(120, 255, 90) }, { 0.92, 0.72, RGB(120, 255, 90) } },
         haze = { 0.5, 1.05, 1.3, 0.5, RGB(90, 220, 60), 0.35 },
-        pool = RGB(140, 255, 110), poolAlpha = 0.22, vignette = 0.85 },
-    terrace = { name = "Night terrace", sky = "room-sky", stars = "room-stars", size = 256,
+        pool = RGB(140, 255, 110), poolAlpha = 0.22, vignette = 0.85, light = "pulse" },
+    terrace = { name = "Celestial", sky = "room-sky", stars = "room-stars", size = 256,
         haze = { 0.62, 0.22, 1.1, 0.45, RGB(110, 90, 190), 0.3 },
         glowBelow = { RGB(120, 90, 200), 0.4 },
         pool = RGB(150, 170, 255), poolAlpha = 0.16, vignette = 0.6 },
 }
 local ROOM_ORDER = { "cardroom", "lounge", "tavern", "felden", "terrace" }
+local UNDER_EDGE = 40 / 128
 
+-- A room's own colour and how its lights move, for things that should match it.
+function cards.RoomAccent(key)
+    local spec = ROOMS[key]
+    return spec and spec.pool or ROOMS.lounge.pool
+end
+
+function cards.RoomLight(key)
+    local spec = ROOMS[key]
+    return spec and spec.light
+end
+
+function cards.RoomList()
+    local list = {}
+    for _, key in ipairs(ROOM_ORDER) do list[#list + 1] = { key, ROOMS[key].name } end
+    return list
+end
+
+-- A card game's rooms, and Plain for none.
 function cards.RoomChoices()
-    local choices = { { "deck", "Match the deck" } }
-    for _, key in ipairs(ROOM_ORDER) do choices[#choices + 1] = { key, ROOMS[key].name } end
+    local choices = cards.RoomList()
     choices[#choices + 1] = { "plain", "Plain" }
     return choices
 end
 
-local function Repeat(texture, path, width, height, size)
+-- A card game's tables: each room's own, then the plain felts, after "Match the room".
+function cards.TableChoices()
+    local choices = cards.DeckChoices(true)
+    for _, felt in ipairs(ns.PlainFelts()) do choices[#choices + 1] = felt end
+    return choices
+end
+
+local ROOM_DECKS = {}
+for key, deck in pairs(DECKS) do ROOM_DECKS[deck.room] = key end
+
+local function GameDefault(gameId, key)
+    local game = ns.games[gameId]
+    for _, option in ipairs(game and game.options or {}) do
+        if option.key == key then return option.default end
+    end
+end
+
+-- A card game's room comes first, and its table and deck match the room unless
+-- the player picked one; Plain, with no room, gets the Card Room's. Returns the
+-- room ("plain" for none), the table's look, its felt and the deck of cards.
+function cards.Chosen(gameId)
+    local roomKey = ns.GameOption(gameId, "room")
+    if roomKey ~= "plain" and not ROOMS[roomKey] then
+        local fallback = GameDefault(gameId, "room")
+        roomKey = ROOMS[fallback] and fallback or "cardroom"
+    end
+    local own = ROOM_DECKS[roomKey] or "classic"
+    local look, felt = ns.GameOption(gameId, "table"), nil
+    if not DECKS[look] then
+        if ns.IsPlainFelt(look) then felt = look end
+        look = own
+    end
+    local deck = ns.GameOption(gameId, "deck")
+    if not DECKS[deck] then deck = own end
+    return roomKey, look, felt or DECKS[look].felt, deck
+end
+
+function cards.ChosenDeck(gameId)
+    local _, _, _, deck = cards.Chosen(gameId)
+    return deck
+end
+
+local function Repeat(texture, path, width, height, size, left, top)
+    left, top = left or 0, top or 0
     if pcall(texture.SetTexture, texture, path, "REPEAT", "REPEAT") then
-        texture:SetTexCoord(0, width / size, 0, height / size)
+        texture:SetTexCoord(-left / size, (width - left) / size, -top / size, (height - top) / size)
     else
         texture:SetTexture(path)
         texture:SetTexCoord(0, 1, 0, 1)
@@ -656,13 +786,16 @@ end
 function cards.Room(parent, width, height)
     local room = CreateFrame("Frame", nil, parent)
     room:SetSize(width, height)
+    -- A room can reach past its own frame to fill a bigger window: the wall
+    -- carries on, while the lights stay where they are.
+    local reach = { 0, 0, 0, 0 }
+    room.reach = reach
+    local clock = 0
     room.wall = room:CreateTexture(nil, "BACKGROUND", nil, -8)
-    room.wall:SetAllPoints()
     room.lower = room:CreateTexture(nil, "BACKGROUND", nil, -7)
     room.moulding = room:CreateTexture(nil, "BACKGROUND", nil, -6)
     room.mouldingShade = room:CreateTexture(nil, "BACKGROUND", nil, -6)
     room.stars = room:CreateTexture(nil, "BACKGROUND", nil, -6)
-    room.stars:SetAllPoints()
     room.stars:SetBlendMode("ADD")
     room.lights = {}
     local function Light(layer, sub)
@@ -675,22 +808,40 @@ function cards.Room(parent, width, height)
     room.haze = Light("BORDER", 0)
     room.below = Light("BORDER", 0)
     room.pool = Light("BORDER", 1)
+    room.under = {}
+    for i = 1, 9 do
+        local piece = room:CreateTexture(nil, "BORDER", nil, 3)
+        parts.Art(piece, MEDIA .. "room-under")
+        piece:SetBlendMode("ADD")
+        room.under[i] = piece
+    end
+    room.oval = Light("BORDER", 3)
+    room.oval:Hide()
+    room.edge = room:CreateTexture(nil, "BORDER", nil, 5)
+    room.edge:SetVertexColor(0, 0, 0, 0.7)
+    room.edge:Hide()
     room.lamps = {}
     for i = 1, 2 do
         local wash = Light("BORDER", 2)
         parts.Art(wash, MEDIA .. "room-wash")
         room.lamps[i] = { halo = wash }
     end
-    room.vignette = room:CreateTexture(nil, "ARTWORK", nil, 0)
-    room.vignette:SetAllPoints()
-    parts.Art(room.vignette, MEDIA .. "room-vignette")
+    -- The dark edges are eight pieces of one picture, so they stay as wide as
+    -- the game's picture makes them however far the room reaches.
+    room.shines = {}
+    room.vignette = {}
+    for i = 1, 8 do
+        local piece = room:CreateTexture(nil, "ARTWORK", nil, 0)
+        parts.Art(piece, MEDIA .. "room-vignette")
+        room.vignette[i] = piece
+    end
 
     -- A texture draws past its frame's edge, so a light reaching outside the
     -- room is cut down to the part inside it.
     local function Place(texture, x, y, w, h)
         local left, top = x * width - w / 2, y * height - h / 2
-        local l, t = math.max(left, 0), math.max(top, 0)
-        local r, b = math.min(left + w, width), math.min(top + h, height)
+        local l, t = math.max(left, -reach[1]), math.max(top, -reach[2])
+        local r, b = math.min(left + w, width + reach[3]), math.min(top + h, height + reach[4])
         texture:ClearAllPoints()
         if r <= l or b <= t then
             texture:Hide()
@@ -701,39 +852,121 @@ function cards.Room(parent, width, height)
         texture:SetTexCoord((l - left) / w, (r - left) / w, (t - top) / h, (b - top) / h)
     end
 
+    -- A piece of a picture cut to the room the same way: box and texture coords.
+    local function Clip(texture, l, t, r, b, u0, u1, v0, v1)
+        local cl, ct = math.max(l, -reach[1]), math.max(t, -reach[2])
+        local cr, cb = math.min(r, width + reach[3]), math.min(b, height + reach[4])
+        texture:ClearAllPoints()
+        if cr <= cl or cb <= ct then
+            texture:Hide()
+            return
+        end
+        texture:SetPoint("TOPLEFT", room, "TOPLEFT", cl, -ct)
+        texture:SetPoint("BOTTOMRIGHT", room, "TOPLEFT", cr, -cb)
+        local du, dv = (u1 - u0) / (r - l), (v1 - v0) / (b - t)
+        texture:SetTexCoord(u0 + (cl - l) * du, u0 + (cr - l) * du, v0 + (ct - t) * dv, v0 + (cb - t) * dv)
+    end
+
+    local function Cover(texture)
+        texture:ClearAllPoints()
+        texture:SetPoint("TOPLEFT", room, "TOPLEFT", -reach[1], reach[2])
+        texture:SetPoint("BOTTOMRIGHT", room, "BOTTOMRIGHT", reach[3], -reach[4])
+    end
+
+    local EDGE = 0.32
+    local CUTS = { { 0, EDGE }, { EDGE, 1 - EDGE }, { 1 - EDGE, 1 } }
+
+    local function Edges()
+        local across, down = EDGE * width, EDGE * height
+        local xs = { -reach[1], across - reach[1], width + reach[3] - across, width + reach[3] }
+        local ys = { -reach[2], down - reach[2], height + reach[4] - down, height + reach[4] }
+        local i = 0
+        for row = 1, 3 do
+            for column = 1, 3 do
+                if row ~= 2 or column ~= 2 then
+                    i = i + 1
+                    local piece = room.vignette[i]
+                    piece:ClearAllPoints()
+                    piece:SetPoint("TOPLEFT", room, "TOPLEFT", xs[column], -ys[row])
+                    piece:SetPoint("BOTTOMRIGHT", room, "TOPLEFT", xs[column + 1], -ys[row + 1])
+                    piece:SetTexCoord(CUTS[column][1], CUTS[column][2], CUTS[row][1], CUTS[row][2])
+                end
+            end
+        end
+    end
+
+    -- The lobby's room takes the window's size whenever it changes.
+    function room:Resize(newWidth, newHeight)
+        if width == newWidth and height == newHeight then return end
+        width, height = newWidth, newHeight
+        self:SetSize(width, height)
+        if self.key then self:Apply(self.key) end
+    end
+
+    function room:Extend(left, top, right, bottom)
+        if reach[1] == left and reach[2] == top and reach[3] == right and reach[4] == bottom then return end
+        reach[1], reach[2], reach[3], reach[4] = left, top, right, bottom
+        if self.key then self:Apply(self.key) end
+    end
+
+    -- A game says where its play is, in the room's pixels: the light pools
+    -- there (x, y, w, h), the lamps go where the game leaves wall (false: none),
+    -- and haze = false drops the room's haze. Light from under the table is
+    -- either under = { left, top, right, bottom, { reach left, top, right,
+    -- bottom }, alpha, art } for a square table, its box just inside the
+    -- table's edges and fading out over each reach, or oval = { x, y, w, h,
+    -- alpha, art } for a round one, art drawn for that table and its reach.
+    function room:Focus(focus)
+        self.focus = focus
+        if self.key then self:Apply(self.key) end
+    end
+
+    -- A light the game lays over its play surface, under its pieces.
+    function room:Shine(texture, alpha)
+        parts.Art(texture, MEDIA .. "room-glow")
+        texture:SetBlendMode("ADD")
+        self.shines[#self.shines + 1] = { texture = texture, alpha = alpha }
+        if self.key then self:Apply(self.key) end
+    end
+
     function room:Apply(key)
         local spec = ROOMS[key]
-        self.spec = spec
+        self.spec, self.key = spec, key
         self:SetShown(spec ~= nil)
+        for _, shine in ipairs(self.shines) do shine.texture:SetShown(spec ~= nil) end
         if not spec then return end
+        local fullWidth, fullHeight = width + reach[1] + reach[3], height + reach[2] + reach[4]
+        Cover(self.wall)
+        Cover(self.stars)
+        Edges()
         if spec.sky then
             parts.Art(self.wall, MEDIA .. spec.sky)
             self.wall:SetTexCoord(0, 1, 0, 1)
             self.wall:SetVertexColor(1, 1, 1, 1)
-            Repeat(self.stars, MEDIA .. spec.stars, width, height, spec.size)
+            Repeat(self.stars, MEDIA .. spec.stars, fullWidth, fullHeight, spec.size, reach[1], reach[2])
             self.stars:Show()
         else
-            Repeat(self.wall, MEDIA .. spec.wall, width, height, spec.size)
+            Repeat(self.wall, MEDIA .. spec.wall, fullWidth, fullHeight, spec.size, reach[1], reach[2])
             Tint(self.wall, spec.tint)
             self.stars:Hide()
         end
-        local lower = spec.lower
+        local lower = not self.flat and spec.lower or nil
         self.lower:SetShown(lower ~= nil)
         if lower then
             self.lower:ClearAllPoints()
-            self.lower:SetPoint("TOPLEFT", room, "TOPLEFT", 0, -lower.from * height)
-            self.lower:SetPoint("BOTTOMRIGHT")
-            Repeat(self.lower, MEDIA .. lower.tile, width, height * (1 - lower.from), lower.size)
+            self.lower:SetPoint("TOPLEFT", room, "TOPLEFT", -reach[1], -lower.from * height)
+            self.lower:SetPoint("BOTTOMRIGHT", room, "BOTTOMRIGHT", reach[3], -reach[4])
+            Repeat(self.lower, MEDIA .. lower.tile, fullWidth, height * (1 - lower.from) + reach[4], lower.size, reach[1], 0)
             Tint(self.lower, lower.tint)
         end
-        local at = spec.mouldingAt or (lower and lower.from)
+        local at = not self.flat and (spec.mouldingAt or (lower and lower.from)) or nil
         self.moulding:SetShown(spec.moulding ~= nil and at ~= nil)
         self.mouldingShade:SetShown(spec.moulding ~= nil and at ~= nil)
         if spec.moulding and at then
             self.moulding:SetColorTexture(spec.moulding[1], spec.moulding[2], spec.moulding[3], 1)
             self.moulding:ClearAllPoints()
-            self.moulding:SetPoint("TOPLEFT", room, "TOPLEFT", 0, -at * height + 4)
-            self.moulding:SetPoint("TOPRIGHT", room, "TOPRIGHT", 0, -at * height + 4)
+            self.moulding:SetPoint("TOPLEFT", room, "TOPLEFT", -reach[1], -at * height + 4)
+            self.moulding:SetPoint("TOPRIGHT", room, "TOPRIGHT", reach[3], -at * height + 4)
             self.moulding:SetHeight(7)
             self.mouldingShade:SetColorTexture(0, 0, 0, 0.55)
             self.mouldingShade:ClearAllPoints()
@@ -741,47 +974,117 @@ function cards.Room(parent, width, height)
             self.mouldingShade:SetPoint("TOPRIGHT", self.moulding, "BOTTOMRIGHT")
             self.mouldingShade:SetHeight(4)
         end
+        local focus = not self.flat and self.focus or nil
+        -- A game can move a room's lamps or put them out, but can't hang lamps
+        -- in a room that has none, like the open sky.
+        local places = spec.lamps
+        if places and focus and focus.lamps ~= nil then places = focus.lamps or nil end
         for i, lamp in ipairs(self.lamps) do
-            local place = spec.lamps and spec.lamps[i]
+            local place = not self.flat and places and places[i] or nil
             lamp.halo:SetShown(place ~= nil)
             if place then
                 Place(lamp.halo, place[1], place[2], 340, 380)
-                lamp.color = place[3]
+                lamp.color = place[3] or spec.lamps[i] and spec.lamps[i][3] or spec.lamps[1][3]
                 lamp.phase = i * 1.7
             end
         end
-        local haze = spec.haze
+        local haze = not self.flat and spec.haze or nil
+        if focus and focus.haze == false then haze = nil end
         self.haze:SetShown(haze ~= nil)
         if haze then
             Place(self.haze, haze[1], haze[2], haze[3] * width, haze[4] * height)
             self.haze:SetVertexColor(haze[5][1], haze[5][2], haze[5][3], haze[6])
         end
-        local below = spec.glowBelow
+        local below = not self.flat and spec.glowBelow or nil
         self.below:SetShown(below ~= nil)
         if below then
             Place(self.below, 0.5, 1.05, width * 1.6, height * 0.9)
             self.below:SetVertexColor(below[1][1], below[1][2], below[1][3], below[2])
         end
-        Place(self.pool, 0.5, 0.46, width * 1.1, height * 1.1)
+        -- A flat room (the lobby's floor) is lit evenly from the middle.
+        if self.flat then
+            Place(self.pool, 0.5, 0.5, width * 1.3, height * 1.3)
+        elseif focus and focus.x then
+            Place(self.pool, focus.x / width, focus.y / height, focus.w, focus.h)
+        else
+            Place(self.pool, 0.5, 0.46, width * 1.1, height * 1.1)
+        end
         self.pool:SetVertexColor(spec.pool[1], spec.pool[2], spec.pool[3], spec.poolAlpha)
-        self.vignette:SetVertexColor(1, 1, 1, spec.vignette)
-        self:Flicker(0)
+        -- The glow from under the table is nine pieces of one picture, so its
+        -- fade keeps the same width however big the table is.
+        local under = focus and focus.under or nil
+        for _, piece in ipairs(self.under) do piece:SetShown(under ~= nil) end
+        local oval = focus and focus.oval or nil
+        self.oval:SetShown(oval ~= nil)
+        self.edge:SetShown(oval ~= nil)
+        if oval then
+            parts.Art(self.oval, MEDIA .. oval[6])
+            Place(self.oval, oval[1] / width, oval[2] / height, oval[3], oval[4])
+            parts.Art(self.edge, MEDIA .. oval[6]:gsub("oval", "edge"))
+            Place(self.edge, oval[1] / width, oval[2] / height, oval[3], oval[4])
+            self.underAlpha = oval[5]
+        end
+        if under then
+            for _, piece in ipairs(self.under) do parts.Art(piece, MEDIA .. (under[7] or "room-under")) end
+            local reach = under[5]
+            local xs = { under[1] - reach[1], under[1], under[3], under[3] + reach[3] }
+            local ys = { under[2] - reach[2], under[2], under[4], under[4] + reach[4] }
+            local cut = { 0, UNDER_EDGE, 1 - UNDER_EDGE, 1 }
+            local i = 0
+            for row = 1, 3 do
+                for column = 1, 3 do
+                    i = i + 1
+                    Clip(self.under[i], xs[column], ys[row], xs[column + 1], ys[row + 1],
+                        cut[column], cut[column + 1], cut[row], cut[row + 1])
+                end
+            end
+            self.underAlpha = under[6]
+        end
+        for _, piece in ipairs(self.vignette) do piece:SetVertexColor(1, 1, 1, spec.vignette) end
+        local pool = spec.pool
+        self.shineColor = { (pool[1] + 1) / 2, (pool[2] + 1) / 2, (pool[3] + 1) / 2 }
+        self:Flicker(clock)
     end
 
-    -- Candles and lanterns breathe a little; the night sky holds still.
+    -- How bright a light is now, from 0 to 1: a pulse breathes slowly, a candle
+    -- flickers, anything else holds steady.
+    local function Strength(kind, now, phase)
+        if kind == "pulse" then
+            return 0.8 + 0.2 * math.sin(now * 1.4 + phase)
+        elseif kind == "candle" then
+            local wave = 0.5 * math.sin(now * 7.3 + phase) + 0.3 * math.sin(now * 13.1 + phase * 2)
+                + 0.2 * math.sin(now * 2.9 + phase)
+            return 0.9 + 0.09 * wave
+        end
+        return 0.9
+    end
+
+    -- Wall lamps flicker or breathe as the room does; the light on and under
+    -- the table only breathes, since a candle doesn't hang over the table.
     function room:Flicker(now)
+        local spec = self.spec
+        if not spec then return end
+        local kind = spec.light
         for _, lamp in ipairs(self.lamps) do
             local color = lamp.color
             if color and lamp.halo:IsShown() then
-                local p = lamp.phase
-                local wave = 0.5 * math.sin(now * 7.3 + p) + 0.3 * math.sin(now * 13.1 + p * 2) + 0.2 * math.sin(now * 2.9 + p)
-                local strength = 0.86 + 0.08 * wave
-                lamp.halo:SetVertexColor(color[1], color[2], color[3], 0.5 * strength)
+                lamp.halo:SetVertexColor(color[1], color[2], color[3], 0.5 * Strength(kind, now, lamp.phase))
             end
+        end
+        local glow = kind == "pulse" and Strength(kind, now, 0.8) / 0.9 or 1
+        local pool = spec.pool
+        if self.under[1]:IsShown() then
+            for _, piece in ipairs(self.under) do
+                piece:SetVertexColor(pool[1], pool[2], pool[3], self.underAlpha * glow)
+            end
+        end
+        if self.oval:IsShown() then self.oval:SetVertexColor(pool[1], pool[2], pool[3], self.underAlpha * glow) end
+        local color = self.shineColor
+        for _, shine in ipairs(self.shines) do
+            shine.texture:SetVertexColor(color[1], color[2], color[3], shine.alpha * (0.7 + 0.3 * glow))
         end
     end
 
-    local clock = 0
     room:SetScript("OnUpdate", function(self, elapsed)
         clock = clock + elapsed
         self:Flicker(clock)
