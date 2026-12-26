@@ -8,7 +8,7 @@ local REST = { 0.81, 0.78, 0.85 }
 local OPEN = { 0.93, 0.91, 0.87 }
 local painters = {}
 
-style.Configure({ default = "Mali" })
+style.Configure({ default = "Soulstone" })
 
 -- Tinted icons stay visible even when a theme color is dark.
 function parts.Legible(color)
@@ -29,6 +29,103 @@ style.OnApply(function()
         callback()
     end
 end)
+
+-- Color sweeps: a bar that fills uncovers its flavor's colors, dark to bright.
+local SWEEPS = {
+    ["Soulstone"] = "#5A3AA8 #7E57D6 #A97FFA #D080EC #F277C6 #FF7596 #FF8E78 #FFAA72 #FFC87E #FFE09C #FFF3CF",
+    ["Mali"] = "#4D3373 #8A6CC4 #B898EE #DBA3B4 #F29E3B #FFC46B #FFE6B8",
+    ["Jazz 92"] = "#A8007C #E700FF #8A4DFF #0095F2 #00D0E0 #00FFBB",
+    ["Eldritch"] = "#1F4F18 #4A9A28 #8FE63A #B8EC52 #D4F070 #F4FFCC",
+    ["Terminal"] = "#0E4A24 #1F8F4A #4CD97B #7FE0A0 #A6FFBF #E8FFF0",
+    ["Amber CRT"] = "#5A3200 #B36A00 #FFB000 #FFC85C #FFD98A #FFF4DA",
+    ["Rave 99"] = "#C01A78 #FF3FA4 #B45CFF #4FA8FF #3FF0FF #7DFFA0 #C6FF3F",
+    ["Trance State"] = "#3A2BB0 #7A5CF0 #B18CFF #7FA8FF #4FC3FF #8FE9FF #E6FBFF",
+    ["Midnight"] = "#2F3F86 #5273D0 #7AA2F7 #9A9EF7 #BB9AF7 #E2D4FF",
+    ["Ember"] = "#6A160A #C23A18 #FF5A2C #FF8C42 #FFB04E #FFD166 #FFF1C4",
+    ["Graphite"] = "#1F3550 #2B6AA8 #3D9CF0 #8CC8FF #BCD6EE #E6E8EC",
+    ["Rosewater"] = "#6E2648 #B8527E #F28FB0 #F6AEC4 #FFD1DC #FFF2F0",
+}
+local SWEEP_STEP = 2
+
+local function Mix(a, b, t)
+    return { a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t }
+end
+
+-- A preset's own sweep, or one built from someone's own accent and secondary.
+function parts.SweepColors()
+    for _, preset in ipairs(style.presets) do
+        local list = SWEEPS[preset.name]
+        if list and style.ColorsMatch(preset.colors) then
+            local stops = {}
+            for hex in list:gmatch("#(%x+)") do
+                stops[#stops + 1] = { tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255 }
+            end
+            return stops
+        end
+    end
+    local accent, secondary = style.Color("accent"), style.Color("secondary")
+    local black = { 0, 0, 0 }
+    return { Mix(black, accent, 0.4), Mix(black, accent, 0.7), accent, Mix(accent, secondary, 0.6), Mix(secondary, { 1, 1, 1 }, 0.5) }
+end
+
+local function SweepAt(stops, t)
+    local spot = math.max(0, math.min(1, t)) * (#stops - 1)
+    local index = math.min(math.floor(spot), #stops - 2)
+    return Mix(stops[index + 1], stops[index + 2], spot - index)
+end
+
+-- Lays a sweep over a bar's track. The colors stay put and a cover in the
+-- track's color hides what hasn't filled yet; a thin light tip marks the edge,
+-- with a soft glow behind it in the sweep's color at that spot.
+function parts.SweepBar(parent, track, width, height, trackColor)
+    local bar = { slices = {}, amount = 0 }
+    for x = 0, width - 1, SWEEP_STEP do
+        local slice = parent:CreateTexture(nil, "ARTWORK", nil, 1)
+        slice:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", x, 0)
+        slice:SetSize(math.min(SWEEP_STEP, width - x), height)
+        bar.slices[#bar.slices + 1] = slice
+    end
+    bar.cover = parent:CreateTexture(nil, "ARTWORK", nil, 2)
+    bar.cover:SetColorTexture(trackColor[1], trackColor[2], trackColor[3], 1)
+    bar.cover:SetPoint("BOTTOMRIGHT", track, "BOTTOMRIGHT", 0, 0)
+    bar.glow = parent:CreateTexture(nil, "ARTWORK", nil, 3)
+    parts.Art(bar.glow, style.MEDIA .. "cards\\room-glow")
+    bar.glow:SetSize(44, 22)
+    bar.tip = parent:CreateTexture(nil, "ARTWORK", nil, 4)
+    bar.tip:SetColorTexture(1, 0.98, 0.95, 0.9)
+    bar.tip:SetSize(2, height)
+
+    function bar:Paint()
+        self.stops = parts.SweepColors()
+        for i, slice in ipairs(self.slices) do
+            local c = SweepAt(self.stops, ((i - 1) * SWEEP_STEP + SWEEP_STEP / 2) / width)
+            slice:SetColorTexture(c[1], c[2], c[3], 1)
+        end
+        self:SetFill(self.amount)
+    end
+
+    function bar:SetFill(amount)
+        amount = math.max(0, math.min(1, amount or 0))
+        self.amount = amount
+        local filled = width * amount
+        self.cover:SetShown(amount < 1)
+        self.cover:SetSize(math.max(1, width - filled), height)
+        local lit = amount > 0
+        self.tip:SetShown(lit)
+        self.glow:SetShown(lit)
+        if not lit then return end
+        local c = SweepAt(self.stops, amount)
+        self.glow:SetVertexColor(c[1], c[2], c[3], 0.6)
+        self.glow:ClearAllPoints()
+        self.glow:SetPoint("CENTER", track, "LEFT", filled, 0)
+        self.tip:ClearAllPoints()
+        self.tip:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", math.max(0, math.min(width - 2, filled - 1)), 0)
+    end
+
+    bar:Paint()
+    parts.OnRepaint(function() bar:Paint() end)
+    return bar
+end
 
 function parts.Button(parent, text, width)
     local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
@@ -827,16 +924,10 @@ function parts.Window(name, width, height, title)
     return window
 end
 
--- The kit's Flavor window sits at a fixed level, so ours would always cover it.
--- Hook it into the same raise-on-click as our windows.
+-- The kit's Flavor window raises itself on show and click; this covers the first open.
 function ns.ToggleFlavor()
     ns.flavor.Toggle()
     local flavor = _G[addonName .. "Flavor"]
-    if flavor and not flavor.maliFront then
-        flavor.maliFront = true
-        flavor:HookScript("OnShow", function(self) ns.ui.Front(self) end)
-        flavor:HookScript("OnMouseDown", function(self) ns.ui.Front(self) end)
-    end
     if flavor and flavor:IsShown() then
         ns.ui.Front(flavor)
     end

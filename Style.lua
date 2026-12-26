@@ -1,4 +1,4 @@
--- MaliStyleKit 3: the themeable flat UI shared by the Mali addons. Load first.
+-- Mali Style Kit 3.2: the themeable flat UI shared by the Mali addons. Load first.
 local addonName, ns = ...
 
 local style = {}
@@ -7,7 +7,6 @@ ns.style = style
 style.MEDIA = "Interface\\AddOns\\" .. addonName .. "\\media\\"
 local FALLBACK_LOCALES = { koKR = true, zhCN = true, zhTW = true }
 local FILE_NAMES = { regular = "Inter-Regular.ttf", medium = "Inter-Medium.ttf" }
-local DANGER = { 0.92, 0.25, 0.25, 1 }
 local DISABLED_EDGE = { 0.18, 0.17, 0.2, 0.75 }
 local MIN_SCALE, MAX_SCALE, MAX_WINDOW_SCALE = 0.8, 1.4, 1.25
 
@@ -235,6 +234,22 @@ function style.Icon(name)
     return style.MEDIA .. "icons\\" .. name
 end
 
+-- Our icons are drawn at 64 px and shown far smaller. Trilinear filtering shrinks
+-- them from pre-made smaller copies, which keeps thin lines crisp.
+local trilinear = true
+
+function style.Art(texture, path)
+    if trilinear then
+        if pcall(texture.SetTexture, texture, path, "CLAMP", "CLAMP", "TRILINEAR") then return end
+        trilinear = false
+    end
+    texture:SetTexture(path)
+end
+
+function style.SetIcon(texture, name)
+    style.Art(texture, style.Icon(name))
+end
+
 -- Pixel snapping
 
 function style.Pixel(frame)
@@ -366,6 +381,7 @@ end
 
 local function FontState(fontString, info)
     local original = info.original
+    if not original or not original[1] then return end
     local size = info.exempt and info.size or math.floor(info.size * style.Scale() + 0.5)
     if style.UseInter() and not info.cjk then
         fontString:SetFont(style.MEDIA .. FILE_NAMES[info.weight], size, "")
@@ -443,8 +459,8 @@ end
 
 function style.RefreshFonts(force)
     for fontString, info in pairs(fonts) do
-        if force and style.UseInter() then
-            local original = info.original
+        local original = info.original
+        if force and style.UseInter() and original and original[1] then
             fontString:SetFont(original[1], math.floor(info.size * style.Scale() + 0.5), original[3] or "")
         end
         FontState(fontString, info)
@@ -693,7 +709,7 @@ function style.IconButton(parent, iconName, size, iconSize)
     button.icon:SetPoint("CENTER")
     button.icon:SetSize(iconSize, iconSize)
     function button:SetIcon(name)
-        self.icon:SetTexture(style.Icon(name))
+        style.SetIcon(self.icon, name)
     end
     button:SetIcon(iconName)
     button:HookScript("OnEnter", function(self) self.maliHover = true IconState(self) end)
@@ -753,7 +769,7 @@ function style.Check(check)
     box.icon = box:CreateTexture(nil, "ARTWORK")
     box.icon:SetPoint("CENTER")
     box.icon:SetSize(14, 14)
-    box.icon:SetTexture(style.Icon("check"))
+    style.SetIcon(box.icon, "check")
     check.maliBox = box
     check:HookScript("OnEnter", function(self) self.maliHover = true CheckState(self) end)
     check:HookScript("OnLeave", function(self) self.maliHover = false CheckState(self) end)
@@ -816,7 +832,7 @@ function style.EditBox(box, placeholder, withIcon)
         local icon = box:CreateTexture(nil, "ARTWORK")
         icon:SetSize(14, 14)
         icon:SetPoint("LEFT", 8, 0)
-        icon:SetTexture(style.Icon("search"))
+        style.SetIcon(icon, "search")
         icon:SetVertexColor(0.6, 0.58, 0.64)
         inset = 26
     end
@@ -1096,7 +1112,7 @@ function style.Dropdown(parent, width)
     dd.arrow = dd:CreateTexture(nil, "ARTWORK")
     dd.arrow:SetSize(12, 12)
     dd.arrow:SetPoint("RIGHT", -8, 0)
-    dd.arrow:SetTexture(style.Icon("chevron-down"))
+    style.SetIcon(dd.arrow, "chevron-down")
 
     local menu = CreateFrame("Frame", nil, UIParent)
     menu.maliScaleOwner = dd

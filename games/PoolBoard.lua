@@ -583,9 +583,7 @@ function pool.Board(parent)
     power.track:SetColorTexture(0.16, 0.14, 0.2, 1)
     power.track:SetPoint("BOTTOMLEFT", 12, 11)
     power.track:SetSize(206, 12)
-    power.fill = power:CreateTexture(nil, "ARTWORK", nil, 1)
-    power.fill:SetPoint("BOTTOMLEFT", 12, 11)
-    power.fill:SetSize(1, 12)
+    power.sweep = parts.SweepBar(power, power.track, 206, 12, { 0.16, 0.14, 0.2 })
     board.power = power
 
     board.next = kit.Button(plateLayer, "Highlight targets", 132, 34, { 0.43, 0.31, 0.08 }, 12)
@@ -1344,8 +1342,7 @@ function pool.Board(parent)
         local pull = self.waiting and self.waiting.pull or self.pull or 0
         ShowCue(cue[1], cue[2], ux, uy, pull)
         local amount = pull / PULL_MAX
-        self.power.fill:SetSize(math.max(1, 206 * amount), 12)
-        self.power.fill:SetColorTexture(0.35 + 0.6 * amount, 0.78 - 0.3 * amount, 0.35 - 0.2 * amount, 1)
+        self.power.sweep:SetFill(amount)
         self.power.value:SetText(math.floor(amount * 100 + 0.5) .. "%")
     end
 
@@ -1453,7 +1450,7 @@ function pool.Board(parent)
             self.placed, self.pressAt, self.pull, self.aim = nil, nil, 0, nil
             self.callPocket, self.hoverPocket, self.waiting = nil, nil, nil
             self.aimOffset, self.lastAngle = nil, nil
-            self.power.fill:SetSize(1, 12)
+            self.power.sweep:SetFill(0)
             self.power.value:SetText("")
         end
         self:PaintAim()

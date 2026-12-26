@@ -5,7 +5,7 @@
 <h1 align="center">🃏 Mali's Tavern</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.10.1-8a4fd0" alt="Version 0.10.1">
+  <img src="https://img.shields.io/badge/version-0.10.2-8a4fd0" alt="Version 0.10.2">
   <img src="https://img.shields.io/badge/WoW-Forever-4a2a5e" alt="WoW Forever">
   <img src="https://img.shields.io/badge/license-MIT-1f7a45" alt="MIT license">
 </p>
@@ -170,7 +170,7 @@ Two to four players, at a board on the wall for every room.
 
 ## 🎨 Make it yours
 
-- **Flavor:** colors, text size and fonts, shared with the rest of the Mali family, in the gear menus or `/mgg flavor`.
+- **Flavor:** colors, text size and fonts, shared with the rest of the Mali family, in the gear menus or `/mgg flavor`. Each flavor brings its own color sweep to the billiards power bar.
 - **Rooms:** the Card Room, the Lounge, the Tavern, Eldritch or Celestial. Each game picks a matching table, board or cabinet unless you choose.
 - **Card tables and decks,** one of each for every room: Card Room, Lounge, Tavern, Eldritch or Celestial. They match the room you pick, or choose any room's table or deck, or a plain violet, crimson or royal felt.
 - **Each game starts in a different room,** chosen to show off the place: chess in Celestial, darts in Eldritch, shuffleboard in the Lounge, Spades in the Tavern, and so on. Change any of them in the gear menu.

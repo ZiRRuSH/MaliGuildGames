@@ -1,5 +1,13 @@
 # 📜 Changelog
 
+## 0.10.2
+
+**Color on the billiards power bar.**
+
+- **The billiards power bar** now shows your flavor's color sweep. The colors stay in place and pulling back uncovers them, dark to bright, with a thin light tip and a soft glow where the bar ends. Every flavor has its own, and if you've set your own colors, the sweep is made from them.
+- **Soulstone is the new default flavor.** If you've picked a flavor before, you keep it.
+- **The newest Mali Style,** shared with the rest of the Mali family. Small icons in menus and checkboxes stay crisp.
+
 ## 0.10.1
 
 **Friends, invites and the turn clock, dialed in.** Thanks to everyone testing and sending feedback.

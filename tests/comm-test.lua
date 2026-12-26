@@ -2683,10 +2683,10 @@ end)
 
 -- test12b: defaults, sets, boards, the move list and the lobby
 
-Test("defaults: Mali Flavor, Midnight board, Staunton pieces, icon notation", function()
+Test("defaults: Soulstone Flavor, Midnight board, Staunton pieces, icon notation", function()
     local a = Client("Mali Gnosis")
     a:Login()
-    Check(a.ns.style.presets[1].name == "Mali", "default Flavor is " .. a.ns.style.presets[1].name)
+    Check(a.ns.style.presets[1].name == "Soulstone", "default Flavor is " .. a.ns.style.presets[1].name)
     Check(a.ns.GameOption("chess", "board") == "midnight", "board " .. tostring(a.ns.GameOption("chess", "board")))
     Check(a.ns.GameOption("chess", "pieces") == "staunton", "pieces " .. tostring(a.ns.GameOption("chess", "pieces")))
     Check(a.ns.GameOption("chess", "notation") == "icons", "notation")
@@ -6359,7 +6359,7 @@ Test("the New table list: each kind of game under its heading with its icon, dra
     local function Rows()
         local rows = {}
         for _, f in ipairs(a.frames) do
-            if f.kind == "Button" and f.text and f.text.kind == "FontString" and a:Visible(f) and f.star then
+            if f.kind == "Button" and f.text and f.text.kind == "FontString" and a:Visible(f) and f.arrow and f.icon then
                 rows[#rows + 1] = f
             end
         end
@@ -6378,7 +6378,6 @@ Test("the New table list: each kind of game under its heading with its icon, dra
     for _, row in ipairs(Rows()) do
         local game = row.text.text
         local header = game:find("games$")
-        Check(not a:Visible(row.star), "a star is still showing on " .. game)
         if not header then
             Check(a:Visible(row.icon) and row.icon.texture:find("game%-"), game .. " has no icon")
         end
@@ -9196,6 +9195,45 @@ Test("billiards practice: ball in hand behind the line, spin from the dial, and 
     end
     Run(2)
     for _, ball in pairs(board.balls) do Check(not ball.glow:IsShown(), "the glow didn't fade") end
+end)
+
+Test("billiards: the power bar uncovers the flavor's color sweep, with a light tip and a glow", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(4)
+    a.ns.tables.CreatePractice("billiards", "normal", "eight", nil, 1)
+    Run(1)
+    local physics = a.ns.poolphysics
+    local board = GameBoard(a, "billiards")
+    local sweep = board.power.sweep
+    local function Near(c, hex)
+        local want = { tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255 }
+        return math.abs(c[1] - want[1]) < 0.03 and math.abs(c[2] - want[2]) < 0.03 and math.abs(c[3] - want[3]) < 0.03
+    end
+    local first, last = sweep.slices[1], sweep.slices[#sweep.slices]
+    Check(#sweep.slices == 103, "the bar isn't drawn as a sweep")
+    Check(Near(first.color, "5A3AA8") and Near(last.color, "FFF3CF"), "the default bar isn't Soulstone's sunset")
+    Check(a:Visible(sweep.cover) and not a:Visible(sweep.tip) and not a:Visible(sweep.glow), "an empty bar shows a tip or glow")
+    board:Place(physics.HEAD[1] - 30, physics.HEAD[2])
+    board:AimAt(physics.FOOT[1], physics.FOOT[2])
+    board.pull = 55
+    board:PaintAim()
+    Check(math.abs(sweep.cover.w - 103) < 0.6, "half power doesn't uncover half the bar: " .. tostring(sweep.cover.w))
+    Check(a:Visible(sweep.tip) and a:Visible(sweep.glow) and board.power.value.text == "50%", "half power has no tip or glow")
+    Check(Near(first.color, "5A3AA8"), "the colors moved as the bar filled")
+    local g = sweep.glow.vertex
+    Check(math.abs(g[4] - 0.6) < 0.01 and g[1] > g[3], "the glow isn't the sweep's color at the tip")
+    local mali
+    for _, preset in ipairs(a.ns.style.presets) do if preset.name == "Mali" then mali = preset end end
+    a.ns.style.UseColors(mali.colors)
+    Check(Near(first.color, "4D3373") and Near(last.color, "FFE6B8"), "picking Mali didn't repaint the bar")
+    Check(math.abs(sweep.cover.w - 103) < 0.6, "repainting lost the fill")
+    a.ns.style.SetColor("accent", { 0.2, 0.6, 1 })
+    Check(math.abs(first.color[1] - 0.08) < 0.01 and math.abs(first.color[3] - 0.4) < 0.01, "your own colors don't make a sweep")
+    board.pull = 0
+    board:PaintAim()
+    Check(not a:Visible(sweep.tip) and not a:Visible(sweep.glow) and math.abs(sweep.cover.w - 206) < 0.6, "an empty bar isn't covered")
 end)
 
 Test("billiards guild table: shots, fouls and racks agree everywhere, a watcher included", function()

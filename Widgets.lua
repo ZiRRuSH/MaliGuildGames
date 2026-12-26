@@ -1,4 +1,4 @@
--- MaliStyleKit 3: shared widgets and helpers (ns.ui). Load after Style.lua.
+-- Mali Style Kit 3.2: shared widgets and helpers (ns.ui). Load after Style.lua.
 local addonName, ns = ...
 
 ns.ui = ns.ui or {}
@@ -131,7 +131,7 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
     local arrow = button:CreateTexture(nil, "ARTWORK")
     arrow:SetSize(12, 12)
     arrow:SetPoint("RIGHT", -8, 0)
-    arrow:SetTexture(ns.style.Icon("chevron-down"))
+    ns.style.SetIcon(arrow, "chevron-down")
     arrow:SetVertexColor(0.6, 0.58, 0.64)
     local menus = {}
     button.measure = ns.style.Text(button:CreateFontString(nil, "OVERLAY"), "GameFontHighlightSmall")
@@ -150,7 +150,7 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
         if found then self.label:SetText(found.fullLabel or found.label) end
         local icon = found and found.icon
         self.icon:SetShown(icon ~= nil)
-        if icon then self.icon:SetTexture(icon) end
+        if icon then ns.style.Art(self.icon, icon) end
         self.label:SetPoint("LEFT", icon and 32 or 9, 0)
     end
     function button:CloseFrom(level)
@@ -210,17 +210,18 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
         menu:SetFrameLevel(200 + level * 10)
         local tallest = button.maxHeight or 280
         local fits = #list * 27 + 8 <= tallest
-        local widest = 0
+        local widest, iconRoom = 0, 0
         for _, entry in ipairs(list) do
             button.measure:SetText(entry.label or "")
             widest = math.max(widest, button.measure:GetStringWidth())
+            if entry.icon then iconRoom = 25 end
         end
         local menuWidth
         if level > 1 then
-            menuWidth = math.max(110, math.ceil(widest) + 44)
+            menuWidth = math.max(110, math.ceil(widest) + 44 + iconRoom)
         else
             -- Match the button; grow only for a scrollbar or a label that wouldn't fit.
-            menuWidth = math.max(width, math.ceil(widest) + 44 + (fits and 0 or 21))
+            menuWidth = math.max(width, math.ceil(widest) + 44 + iconRoom + (fits and 0 or 21))
         end
         menu:SetSize(menuWidth, math.min(tallest, #list * 27 + 8))
         if level == 1 then
@@ -258,13 +259,8 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
                 row.arrow = row:CreateTexture(nil, "ARTWORK")
                 row.arrow:SetSize(10, 10)
                 row.arrow:SetPoint("RIGHT", -7, 0)
-                row.arrow:SetTexture(ns.style.Icon("chevron-right"))
+                ns.style.SetIcon(row.arrow, "chevron-right")
                 row.arrow:SetVertexColor(0.6, 0.58, 0.64)
-                row.star = CreateFrame("Button", nil, row)
-                row.star:SetSize(18, 18)
-                row.star:SetPoint("RIGHT", -5, 0)
-                row.star.icon = row.star:CreateTexture(nil, "ARTWORK")
-                row.star.icon:SetAllPoints()
                 menu.rows[i] = row
             end
             row:SetSize(menuWidth - menu.contentInset, 27)
@@ -272,28 +268,15 @@ function ns.ui.Dropdown(parent, width, entries, getValue, setValue)
             row:SetPoint("TOPLEFT", 0, -(i - 1) * 27)
             row.text:SetText(entry.label)
             row.icon:SetShown(entry.icon ~= nil)
-            if entry.icon then row.icon:SetTexture(entry.icon) end
+            if entry.icon then ns.style.Art(row.icon, entry.icon) end
             row.text:SetPoint("LEFT", entry.icon and 32 or 7, 0)
             row.text:SetTextColor(entry.disabled and 0.45 or 0.9, entry.disabled and 0.45 or 0.88, entry.disabled and 0.45 or 0.84)
             row.arrow:SetShown(entry.children ~= nil)
             row:SetEnabled(not entry.disabled and not entry.header)
             -- A heading names the group of rows under it and can't be picked.
             if entry.header then
-                local accent = ns.parts.Legible(ns.style.Color("accent"))
+                local accent = Legible(ns.style.Color("accent"))
                 row.text:SetTextColor(accent[1] * 0.85, accent[2] * 0.85, accent[3] * 0.85)
-            end
-            -- A star marks a favorite; clicking it toggles that without picking the row.
-            row.star:SetShown(entry.star ~= nil)
-            row.text:SetPoint("RIGHT", entry.star and -28 or -22, 0)
-            if entry.star then
-                local on = entry.star.on
-                row.star.icon:SetTexture(ns.style.Icon(on and "star-filled" or "star"))
-                row.star.icon:SetVertexColor(on and 0.98 or 0.55, on and 0.78 or 0.53, on and 0.3 or 0.6, on and 1 or 0.8)
-                row.star:SetScript("OnClick", function()
-                    entry.star.toggle()
-                    ShowMenu(level, level == 1 and Entries(entries) or list, owner)
-                    button:Update()
-                end)
             end
             local chosen = not entry.header and Contains(entry, getValue())
             row.fill:SetColorTexture(RowFill(chosen, false))
@@ -408,3 +391,138 @@ function ns.ui.StyleButtons(frame, extra)
     Tree(frame, {}, extra)
     ns.style.Resnap()
 end
+
+-- Resizable windows
+local function Clamp(value, low, high)
+    return math.max(low, math.min(high, value))
+end
+
+local function ScreenRoom(window)
+    local scale, screen = window:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    if not scale or scale <= 0 or not screen then return end
+    return UIParent:GetWidth() * screen / scale - 20, UIParent:GetHeight() * screen / scale - 20
+end
+
+local resizables = {}
+
+-- Adds a corner grip. bounds is { minWidth, minHeight, maxWidth, maxHeight }.
+-- options: size ({ width, height } to start from), onSize(final) while dragging
+-- and once on release, onSave(width, height) on release.
+-- A window never grows past the screen, so its grip always stays in reach.
+function ns.ui.Resizable(window, bounds, options)
+    options = options or {}
+    window:SetResizable(true)
+    window.bounds = { bounds[1], bounds[2], bounds[3], bounds[4] }
+    function window:ApplyBounds()
+        local b = self.bounds
+        local maxWidth, maxHeight = b[3], b[4]
+        local roomWidth, roomHeight = ScreenRoom(self)
+        if roomWidth then
+            maxWidth = math.max(b[1], math.min(maxWidth, roomWidth))
+            maxHeight = math.max(b[2], math.min(maxHeight, roomHeight))
+        end
+        if self.SetResizeBounds then
+            self:SetResizeBounds(b[1], b[2], maxWidth, maxHeight)
+        else
+            if self.SetMinResize then self:SetMinResize(b[1], b[2]) end
+            if self.SetMaxResize then self:SetMaxResize(maxWidth, maxHeight) end
+        end
+        local width, height = self:GetWidth(), self:GetHeight()
+        local fitWidth, fitHeight = Clamp(width, b[1], maxWidth), Clamp(height, b[2], maxHeight)
+        if fitWidth ~= width or fitHeight ~= height then
+            self:SetSize(fitWidth, fitHeight)
+        end
+    end
+    if options.size then
+        window:SetSize(options.size[1], options.size[2])
+    end
+    window:ApplyBounds()
+
+    local grip = CreateFrame("Button", nil, window)
+    grip:SetSize(14, 14)
+    grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    grip.icon = grip:CreateTexture(nil, "ARTWORK")
+    grip.icon:SetSize(12, 12)
+    grip.icon:SetPoint("CENTER")
+    ns.style.SetIcon(grip.icon, "resize")
+    local function Paint()
+        local c = grip.hot and Legible(ns.style.Color("accent")) or { 0.81, 0.78, 0.85 }
+        grip.icon:SetVertexColor(c[1], c[2], c[3])
+    end
+    Paint()
+    ns.style.OnApply(Paint)
+    grip:SetScript("OnEnter", function() grip.hot = true; Paint() end)
+    grip:SetScript("OnLeave", function() grip.hot = nil; Paint() end)
+    -- The grip drags the size itself rather than leaving it to the game, which
+    -- could jump a window to a new size on the first click. The top left corner
+    -- stays put, and the size follows the mouse from where it was pressed.
+    local function Cursor()
+        local x, y = GetCursorPosition()
+        local scale = window:GetEffectiveScale()
+        return x / scale, y / scale
+    end
+    local function Resize()
+        local drag = grip.drag
+        local x, y = Cursor()
+        local b = window.bounds
+        local width = Clamp(drag.width + x - drag.x, b[1], math.max(b[1], math.min(drag.maxWidth, b[3])))
+        local height = Clamp(drag.height + drag.y - y, b[2], math.max(b[2], math.min(drag.maxHeight, b[4])))
+        if width ~= window:GetWidth() or height ~= window:GetHeight() then window:SetSize(width, height) end
+    end
+    local Finish
+    local function Drag()
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+            Finish()
+        else
+            Resize()
+        end
+    end
+    grip:SetScript("OnMouseDown", function(_, button)
+        if button and button ~= "LeftButton" then return end
+        ns.ui.CloseMenus()
+        local left, top = window:GetLeft(), window:GetTop()
+        if not left or not top then return end
+        window:ClearAllPoints()
+        window:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+        local x, y = Cursor()
+        local screen = UIParent:GetEffectiveScale() / window:GetEffectiveScale()
+        grip.drag = { x = x, y = y, width = window:GetWidth(), height = window:GetHeight(),
+            maxWidth = UIParent:GetWidth() * screen - left, maxHeight = top }
+        grip:SetScript("OnUpdate", Drag)
+    end)
+    -- Letting go ends it, and so does the window closing mid-drag.
+    function Finish()
+        local dragged = grip.drag ~= nil
+        grip.drag = nil
+        grip:SetScript("OnUpdate", nil)
+        if options.onSave then
+            options.onSave(math.floor(window:GetWidth() + 0.5), math.floor(window:GetHeight() + 0.5))
+        end
+        local placed = dragged and window:GetScript("OnDragStop")
+        if placed then placed(window) end
+        ns.style.Resnap()
+        if options.onSize then options.onSize(true) end
+    end
+    grip:SetScript("OnMouseUp", function()
+        if grip.drag then Resize() end
+        Finish()
+    end)
+    grip:SetScript("OnHide", function()
+        if grip.drag then Finish() end
+    end)
+    window.grip = grip
+    window:HookScript("OnSizeChanged", function()
+        if options.onSize then options.onSize(false) end
+    end)
+    window:HookScript("OnShow", function(self) self:ApplyBounds() end)
+    resizables[#resizables + 1] = window
+    return window
+end
+
+-- A new resolution or UI scale can leave a window bigger than the screen.
+local screenWatch = CreateFrame("Frame")
+screenWatch:RegisterEvent("DISPLAY_SIZE_CHANGED")
+screenWatch:RegisterEvent("UI_SCALE_CHANGED")
+screenWatch:SetScript("OnEvent", function()
+    for _, window in ipairs(resizables) do window:ApplyBounds() end
+end)
