@@ -34,18 +34,21 @@ STYLES = {
         "rings": ((96, 196, 54), (86, 46, 118)),
         "bulls": ((86, 46, 118), (128, 232, 70)),
         "surround": (12, 14, 10), "wire": (84, 120, 60), "numbers": (160, 255, 110), "glow": (90, 220, 50),
+        "cracks": (110, 240, 70),
     },
     "arcane": {
-        "singles": ((30, 24, 54), (128, 116, 168)),
-        "rings": ((150, 86, 230), (48, 160, 182)),
-        "bulls": ((48, 160, 182), (196, 140, 255)),
-        "surround": (18, 14, 32), "wire": (190, 176, 230), "numbers": (226, 210, 255), "glow": (160, 110, 255),
+        "singles": ((22, 16, 50), (66, 42, 132)),
+        "rings": ((222, 174, 76), (178, 150, 255)),
+        "bulls": ((178, 150, 255), (244, 200, 100)),
+        "surround": (14, 10, 30), "wire": (206, 200, 228), "numbers": (252, 236, 196), "glow": (240, 190, 90),
+        "stars": True, "starry": 0.45,
     },
     "mali": {
-        "singles": ((36, 24, 52), (150, 124, 186)),
-        "rings": ((226, 88, 190), (164, 136, 236)),
-        "bulls": ((164, 136, 236), (226, 88, 190)),
-        "surround": (20, 14, 30), "wire": (214, 204, 232), "numbers": (232, 218, 255), "glow": (200, 90, 240),
+        "singles": ((30, 14, 40), (78, 36, 102)),
+        "rings": ((255, 72, 186), (70, 206, 255)),
+        "bulls": ((70, 206, 255), (255, 72, 186)),
+        "surround": (16, 8, 22), "wire": (196, 176, 214), "numbers": (255, 220, 244), "glow": (255, 80, 200),
+        "neon": True, "glitter": 0.9,
     },
     "tavern": {
         "singles": ((44, 30, 22), (212, 186, 140)),
@@ -65,16 +68,21 @@ STYLES = {
 CABINETS = {
     "cardroom": {"wood": (112, 46, 32), "edge": (52, 20, 14), "hinge": (206, 168, 92), "trim": None, "bands": False},
     "lounge": {"wood": (40, 26, 48), "edge": (16, 10, 20), "hinge": (206, 200, 220), "trim": (170, 90, 230),
-               "bands": False},
+               "bands": False, "back": (20, 9, 26)},
     "tavern": {"wood": (122, 80, 44), "edge": (58, 36, 18), "hinge": (96, 92, 88), "trim": None, "bands": False},
-    "felden": {"wood": (58, 50, 42), "edge": (24, 20, 16), "hinge": (120, 126, 128), "trim": None, "bands": True},
-    "terrace": {"wood": (150, 146, 136), "edge": (84, 82, 78), "hinge": (214, 222, 232), "trim": None, "bands": False},
+    "felden": {"wood": (58, 50, 42), "edge": (24, 20, 16), "hinge": (120, 126, 128), "trim": None, "bands": True,
+               "back": (9, 15, 9)},
+    "terrace": {"wood": (60, 46, 120), "edge": (22, 16, 46), "hinge": (220, 182, 100), "trim": (214, 176, 92),
+                "bands": False, "back": (13, 9, 30)},
 }
 # The cabinet as the game draws it: a 344 px square frame with 170 px doors, 14 px of wood around the inside.
 CAB, DOOR, LIP = 560, 160, 16
+FACE_IN_RECESS = 498 / (CAB - 2 * LIP)
 
 
-def board(style, size=512, ss=2):
+def board(style, size=512, ss=2, lights=False):
+    """The board's face. With lights, only the parts that glow (neon, cracks, stars and the
+    numbers' glow) on black, for the game to brighten and dim on top of the face."""
     n = size * ss
     spec = STYLES[style]
     ys, xs = np.mgrid[0:n, 0:n].astype(float)
@@ -105,6 +113,48 @@ def board(style, size=512, ss=2):
     image[r <= OUTER_BULL] = spec["bulls"][0]
     image[r <= BULL] = spec["bulls"][1]
     image[inside] *= fibre[inside][..., None]
+    emit = np.zeros((n, n, 3))
+    light_single = inside & ~rings & (r > OUTER_BULL) & (odd == 1)
+    if spec.get("pearl"):
+        shimmer = gaussian_filter(rng.standard_normal((n, n)), 14 * ss)
+        shimmer = shimmer / shimmer.std()
+        tint = np.dstack([shimmer * 4, -shimmer * 3, shimmer * 2])
+        image[light_single] += tint[light_single]
+    open_area = inside & ~rings & (r > OUTER_BULL)
+    if spec.get("glitter"):
+        fleck = (rng.random((n, n)) > 0.9955) * (0.35 + 0.65 * rng.random((n, n)))
+        fleck = gaussian_filter(fleck, 0.6 * ss) * 5
+        hue = rng.random((n, n)) > 0.5
+        color = np.where(hue[..., None], np.array((255, 140, 220.0)), np.array((226, 232, 255.0)))
+        image += color * np.clip(fleck * open_area, 0, 1)[..., None] * spec["glitter"]
+    if spec.get("cracks"):
+        from scipy.spatial import cKDTree
+        warp = [gaussian_filter(rng.standard_normal((n, n)), 7 * ss) for _ in range(2)]
+        warp = [w / w.std() * 3 * ss for w in warp]
+        vein = 0
+        for count, width, weight in ((90, 0.9, 1.0), (360, 0.6, 0.55)):
+            points = rng.random((count, 2)) * n
+            near, _ = cKDTree(points).query(points, k=2)
+            points = points[near[:, 1] > n / math.sqrt(count) * 0.35]
+            q = np.dstack([ys + warp[0], xs + warp[1]]).reshape(-1, 2)
+            d, _ = cKDTree(points).query(q, k=2)
+            gap = (d[:, 1] - d[:, 0]).reshape(n, n)
+            vein = np.maximum(vein, np.clip(1 - gap / (width * ss), 0, 1) * weight)
+        rim = np.clip((r - 1.015) / 0.02, 0, 1) * np.clip((SPAN - 0.04 - r) / 0.03, 0, 1)
+        for index in range(20):
+            a = math.radians(index * 18)
+            rim *= np.clip((np.hypot(x - math.sin(a) * 1.15, y - math.cos(a) * 1.15) - 0.06) / 0.05, 0, 1)
+        vein = vein * rim
+        halo = np.minimum(gaussian_filter(vein, 2.5 * ss), 0.22)
+        glow = np.array(spec["cracks"], float)
+        image = image * (1 - vein[..., None] * 0.6) + glow * vein[..., None] * 0.8 + glow * halo[..., None] * 0.6
+        emit += glow * vein[..., None] * 0.8 + glow * halo[..., None] * 0.6
+    if spec.get("stars"):
+        speck = (rng.random((n, n)) > 0.9965) * (0.4 + 0.6 * rng.random((n, n)))
+        speck = gaussian_filter(speck, 0.7 * ss) * 6
+        field = (r > 1.02) + inside * ~rings * (r > OUTER_BULL) * spec.get("starry", 0)
+        image += np.array((255, 244, 214), float) * np.clip(speck * field, 0, 1)[..., None]
+        emit += np.array((255, 244, 214), float) * np.clip(speck * field, 0, 1)[..., None]
 
     wire = np.zeros((n, n))
     px = 1 / (n / 2) * SPAN
@@ -116,6 +166,19 @@ def board(style, size=512, ss=2):
     wire = np.maximum(wire, spoke)
     del edge
     image = image * (1 - wire[..., None] * 0.85) + np.array(spec["wire"], float) * wire[..., None] * 0.85
+    if spec.get("neon"):
+        # Everything that scores glows like a neon tube. The bull and the double bull each
+        # keep their glow to their own side of a dark gap, so they never run together.
+        def glow(mask, sigma):
+            return np.dstack([gaussian_filter(image[..., c] * mask, sigma * ss) for c in range(3)])
+        outside = np.clip((r - BULL) / px, 0, 1)[..., None]
+        twentyfive = ((r > BULL) & (r <= OUTER_BULL)).astype(float)
+        fifty = (r <= BULL).astype(float)
+        lit = rings.astype(float)
+        halo = glow(lit, 5) + glow(twentyfive, 4) * outside + glow(fifty, 2.5) * (1 - outside) * 0.8
+        gap = np.clip(1 - np.abs(r - BULL) / (1.4 * px), 0, 1)[..., None]
+        emit += (halo * 0.9 + image * (lit + twentyfive + fifty)[..., None] * 0.3) * (1 - gap)
+        image = (image + halo * 0.9) * (1 - gap * 0.85)
 
     rim = np.clip(1 - np.abs(r - SPAN + 0.03) / 0.03, 0, 1)
     image = image * (1 - rim[..., None] * 0.5)
@@ -123,6 +186,8 @@ def board(style, size=512, ss=2):
     image *= shading[..., None]
 
     alpha = np.clip((SPAN - r) / px * 1.0, 0, 1) * 255
+    if lights:
+        image, alpha = emit, np.full((n, n), 255.0)
     rgba = np.dstack([np.clip(image, 0, 255), alpha]).astype(np.uint8)
     out = Image.fromarray(rgba, "RGBA")
 
@@ -138,8 +203,26 @@ def board(style, size=512, ss=2):
         glow = Image.new("RGBA", (n, n), spec["glow"] + (0,))
         glow.putalpha(text.getchannel("A").filter(ImageFilter.GaussianBlur(5 * ss)).point(lambda v: int(v * 0.9)))
         out.alpha_composite(glow)
-    out.alpha_composite(text)
+    if lights:
+        out.alpha_composite(Image.merge("RGBA", (*Image.new("RGB", (n, n), spec["glow"] or (0, 0, 0)).split(),
+                                                 text.getchannel("A").point(lambda v: int(v * 0.5)))))
+        out = Image.merge("RGBA", (*out.convert("RGB").split(), Image.new("L", (n, n), 255)))
+    else:
+        out.alpha_composite(text)
     return out.resize((size, size), Image.LANCZOS)
+
+
+def backlight(size=256):
+    """Light behind a dark board, for the cabinet's recess: brightest at the board's edge,
+    gone before the recess's own edge, so it never spills onto the wood."""
+    ys, xs = np.mgrid[0:size, 0:size].astype(float) + 0.5
+    x, y = xs / size * 2 - 1, ys / size * 2 - 1
+    d = np.hypot(x, y)
+    edge = FACE_IN_RECESS
+    glow = np.exp(-np.clip(d - edge, 0, None) / 0.13) * (d > edge - 0.05)
+    fade = np.clip((1 - np.maximum(np.abs(x), np.abs(y))) / 0.07, 0, 1)
+    alpha = np.clip(glow * fade, 0, 1) * 255
+    return Image.fromarray(np.dstack([np.full((size, size, 3), 255.0), alpha]).astype(np.uint8), "RGBA")
 
 
 def grain(w, h, seed, along=0):
@@ -186,7 +269,7 @@ def cabinet(room, size=512):
     shade = 0.55 + 0.45 * np.clip(depth / (n * 0.12), 0, 1)
     rng = np.random.default_rng(3)
     cork = gaussian_filter(rng.random((n, n)), 1.2)
-    back = np.array((30, 22, 17), float)[None, None, :] * (0.85 + 0.3 * cork[..., None]) * shade[..., None]
+    back = np.array(spec.get("back", (30, 22, 17)), float)[None, None, :] * (0.85 + 0.3 * cork[..., None]) * shade[..., None]
     inner[:] = back
     arr[lip - 2:lip, lip - 2:size - lip + 2] *= 0.6
     arr[lip - 2:size - lip + 2, lip - 2:lip] *= 0.6
@@ -463,6 +546,9 @@ def export(out):
     fill.save(out / "dot-fill.tga")
     shine.save(out / "dot-shine.tga")
     aim_ring().save(out / "aim-ring.tga")
+    for style in ("mali", "fel", "arcane"):
+        board(style, lights=True).save(out / f"lights-{style}.tga")
+    backlight().save(out / "backlight.tga")
     for room in CABINETS:
         cabinet(room).save(out / f"cabinet-{room}.tga")
         door(room).save(out / f"door-{room}.tga")

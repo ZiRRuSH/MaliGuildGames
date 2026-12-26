@@ -5,8 +5,7 @@ local holdem = ns.games.holdem
 -- Hold'em at a guild table: each player's two cards go from the dealer (the
 -- host) straight to that player in a whisper, through CardNet, and a turn left
 -- too long plays itself.
-local TURN_LIMIT = 60
-local TICK_AT = 10
+local TURN_LIMIT, WARN_AT, TICK_AT = 60, 15, 10
 local BETTING = { pre = true, flop = true, turn = true, river = true }
 
 local clock = {}
@@ -65,6 +64,10 @@ ns.cardnet.Every(function()
     local state, mine = match.state, ns.match.MySeat()
     if not clock.start or not mine or state.turn ~= mine or not BETTING[state.phase] or state.deal > 0 then return end
     local left = TURN_LIMIT - (GetTime() - clock.start)
+    if left <= WARN_AT and not clock.warned then
+        clock.warned = true
+        ns.GameSound("turn")
+    end
     if left <= TICK_AT and not clock.ticked then
         clock.ticked = true
         ns.GameSound("turn")

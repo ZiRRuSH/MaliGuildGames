@@ -1,5 +1,21 @@
 # 📜 Changelog
 
+## 0.10.1
+
+**Friends, invites and the turn clock, dialed in.** Thanks to everyone testing and sending feedback.
+
+- **Friends find each other.** Once you've played a game with someone, you see each other in the lobby at every login, even if the friends list doesn't show them. The lobby marks them "You've played together". Both of you need 0.10.1 for this.
+- **Moving between tables is easier.** If you're alone at your own table and no game has started, you can sit at or watch another table, or accept an invite, and your empty table closes as you move over.
+- **Invites:**
+  - Inviting someone again replaces your first invite.
+  - If someone can't take an invite, you're told why: they're in a game, at another table, or answering another invite.
+- **The turn clock:**
+  - Billiards and shuffleboard give you 90 seconds.
+  - Your time starts once the last shot or throw has stopped rolling on your screen.
+  - Every game warns you with a tick at 15 seconds left. The nameplate clock turns red and pulses, and billiards and shuffleboard also show "15 seconds!".
+- **Clutch Mode** keeps the needle steady through a hitch in the game, so a stutter can't throw for you.
+- **`/mgg debug friends`** shows what your friends list gives the addon and who has answered, in case you ever need to report a connection problem.
+
 ## 0.10
 
 **Shuffleboard, and a new look for every room.**
@@ -291,6 +307,23 @@
 - **Checkers** shows just the board and the taken pieces, without a move list.
 
 ## Test builds
+
+### 0.10.1-test1
+
+Fixes from the first game night with a friend:
+
+- **Friends find each other.** Once you've played a game with someone, you see each other in the lobby at every login, even when the friends list doesn't help. The lobby marks them "You've played together". The friends list is also read again a few times after you log in, in case it's slow to load.
+- **Invites:**
+  - Sitting alone at your own table no longer makes you busy. Accept an invite and your empty table closes as you move over.
+  - Inviting someone a second time replaces the first invite instead of bouncing off it.
+  - When someone really is busy, the message says why: in a game, at another table, or answering another invite.
+- **The turn clock in billiards and shuffleboard:**
+  - 90 seconds instead of 60.
+  - Your time starts once the last shot or throw has finished on your screen.
+  - With 15 seconds left you get a "15 seconds!" callout and a tick.
+- **The nameplate clock** turns red and pulses for the last 15 seconds, in every game.
+- **Clutch Mode:** a hitch in the game no longer carries the needle past the mark and throws for you.
+- **A new test tool:** `/mgg debug friends` shows what your friends list gives the addon, and who has answered.
 
 ### 0.10-test10
 

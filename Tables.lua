@@ -283,6 +283,16 @@ local function AtTable()
     return t ~= nil
 end
 
+-- Free to go elsewhere: watching, solo practice, or alone at your own table before
+-- a game. Sitting, watching or accepting an invite somewhere else leaves it.
+function T.Free()
+    local here, role = T.Where(ns.player)
+    if not here or role == "watch" or here.practice then
+        return true
+    end
+    return T.Mine() == here and T.Seated(here) == 1 and here.state ~= "playing"
+end
+
 function T.Create(game, open, allowWatchers, mode, rules, hostInvites)
     local info = ns.games[game]
     if not info or not ns.CanMessage() then
@@ -383,6 +393,10 @@ function T.Sit(id, seat, viaInvite)
         return false
     end
     local here, role = T.Where(ns.player)
+    if here and here ~= t and T.Free() then
+        T.Leave()
+        here, role = T.Where(ns.player)
+    end
     if here and (here ~= t or role == "seat") then
         ns.Print("Leave your current table first.")
         return false
@@ -428,6 +442,9 @@ function T.Watch(id)
     end
     if Unsupported(t) then
         return false
+    end
+    if AtTable() and T.Where(ns.player) ~= t and T.Free() then
+        T.Leave()
     end
     if AtTable() then
         ns.Print("Leave your current table first.")
@@ -816,10 +833,16 @@ comm.On("TDEC", function(sender, _, _, id, reason)
     end
 end)
 
-comm.On("TBUSY", function(sender, _, _, id)
+local BUSY = {
+    invite = " is answering another invite. Try again in a minute.",
+    game = " is in a game right now.",
+    table = " is sitting at another table right now.",
+}
+
+comm.On("TBUSY", function(sender, _, _, id, reason)
     if mine == id then
         invited[sender:lower()] = nil
-        ns.Print(sender .. " is busy right now.")
+        ns.Print(sender .. (BUSY[reason] or " is busy right now."))
     end
 end)
 
@@ -983,10 +1006,13 @@ comm.On("TINV", function(sender, _, _, id, game, version, host)
         ns.net.ToPlayer(sender, "TDEC", { id, "version" })
         return
     end
-    -- Solo practice doesn't make anyone busy: accepting closes the practice table.
-    local here, role = T.Where(ns.player)
-    if incoming or (here and role == "seat" and not here.practice) then
-        ns.net.ToPlayer(sender, "TBUSY", { id })
+    -- A second invite from the same player takes the place of the first.
+    local here = T.Where(ns.player)
+    local other = incoming and not Same(incoming.from, sender)
+    local seated = not T.Free()
+    if other or seated then
+        local reason = other and "invite" or (here.state == "playing" and "game" or "table")
+        ns.net.ToPlayer(sender, "TBUSY", { id, reason })
         return
     end
     incoming = {

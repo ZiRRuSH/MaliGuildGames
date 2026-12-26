@@ -317,6 +317,43 @@ def felt_print(text="MALI\u2019S  TAVERN"):
     return Image.fromarray(out, "RGBA")
 
 
+def gold_print():
+    """The felt print laid in gold leaf: overlapping squares of leaf, each a shade apart,
+    a soft metal sheen, fine crackle and a little wear."""
+    from scipy.ndimage import gaussian_filter
+    from scipy.spatial import cKDTree
+    mask = np.array(felt_print())[..., 3].astype(float) / 255
+    h, w = mask.shape
+    rng = np.random.default_rng(12)
+    ys, xs = np.mgrid[0:h, 0:w].astype(float)
+    leaf = np.zeros((h, w))
+    size = 26
+    for oy, ox in ((0, 0), (size * 0.45, size * 0.6)):
+        cells = rng.normal(0, 1, (h // size + 3, w // size + 3))
+        iy = ((ys + oy) // size).astype(int)
+        ix = ((xs + ox) // size).astype(int)
+        leaf += cells[iy, ix] * 0.5
+    sheen = (np.sin(xs / w * math.tau * 2.3 + 0.8) * 0.5 + 0.5) ** 2
+    sheen = sheen * 0.7 + gaussian_filter(rng.standard_normal((h, w)), 18) * 4
+    bevel = gaussian_filter(mask, 1.6)
+    gy, gx = np.gradient(bevel)
+    lit = np.clip(-gx * 1.2 - gy * 1.6, -1, 1)
+    points = rng.random((900, 2)) * [h, w]
+    d, _ = cKDTree(points).query(np.dstack([ys, xs]).reshape(-1, 2), k=2)
+    edge = (d[:, 1] - d[:, 0]).reshape(h, w)
+    crack = np.clip(1 - edge / 0.9, 0, 1) * 0.35
+    deep, mid, high = np.array([140, 96, 34.0]), np.array([214, 168, 74.0]), np.array([255, 236, 168.0])
+    k = np.clip(0.45 + leaf * 0.12 + sheen * 0.35 + lit * 0.9, 0, 1)[..., None]
+    rgb = np.where(k < 0.5, deep + (mid - deep) * (k / 0.5), mid + (high - mid) * ((k - 0.5) / 0.5))
+    rgb *= (1 - crack)[..., None]
+    wear = gaussian_filter(rng.standard_normal((h, w)), 2.5)
+    wear = np.clip((wear - 0.55) * 4, 0, 1) * 0.6
+    under = np.clip(gaussian_filter(mask, 2.2) * 1.4, 0, 1) * 0.45
+    alpha = np.maximum(mask * (1 - wear), under * (1 - mask))
+    rgb = rgb * mask[..., None] + np.array([12, 8, 4.0]) * (1 - mask)[..., None]
+    return Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
+
+
 def export(out):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -327,7 +364,8 @@ def export(out):
                      ("room-oval-cards", lambda: oval_glow(600, 400)),
                      ("room-edge-holdem", lambda: oval_edge(732, 430)),
                      ("room-edge-cards", lambda: oval_edge(600, 400)), ("room-vignette", vignette),
-                     ("room-mask", oval_mask), ("room-print", felt_print)):
+                     ("room-mask", oval_mask), ("room-print", felt_print),
+                     ("room-print-gold", gold_print)):
         path = out / (name + ".tga")
         if not name.startswith("room-"):
             raise SystemExit(f"{name}: room art must be named room-*, so it never replaces other art")

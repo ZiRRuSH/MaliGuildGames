@@ -793,6 +793,7 @@ local function NetHelp()
     Print("Connection tools: /mgg debug <tool>")
     Print("  hello / who  announce yourself / guildmates seen")
     Print("  ping <name>  round trip to one guildmate")
+    Print("  friends  what your friends list gives the addon, and who has answered")
     Print("  burst [raw] <n>  test the message rate limit")
     Print("  status / report / log / chat / tables  details to share when something isn't getting through")
 end

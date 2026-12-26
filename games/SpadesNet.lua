@@ -5,8 +5,7 @@ local spades = ns.games.spades
 -- Spades at a guild table: each player's thirteen cards come from the dealer
 -- by whisper, through CardNet. A turn left too long gets Jester's move from
 -- your own addon, so three players aren't kept waiting on a fourth.
-local TURN_LIMIT = 60
-local TICK_AT = 10
+local TURN_LIMIT, WARN_AT, TICK_AT = 60, 15, 10
 
 local clock = {}
 local bidAfterLook
@@ -60,6 +59,10 @@ ns.cardnet.Every(function()
     end
     if not mine or state.turn ~= mine or not Thinking(state) then return end
     local left = TURN_LIMIT - (GetTime() - clock.start)
+    if left <= WARN_AT and not clock.warned then
+        clock.warned = true
+        ns.GameSound("turn")
+    end
     if left <= TICK_AT and not clock.ticked then
         clock.ticked = true
         ns.GameSound("turn")

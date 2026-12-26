@@ -14,8 +14,8 @@ DECKS = {
                    steel=(200, 196, 188), glow=None),
     "fel": dict(face=(34, 33, 38), red=(255, 128, 50), black=(220, 146, 255), trim=(124, 186, 94),
                 steel=(196, 206, 190), glow="suit", glow_alpha=0.3, rim=(124, 186, 94)),
-    "frost": dict(face=(204, 220, 244), red=(172, 34, 130), black=(40, 42, 122), trim=(110, 170, 220),
-                  steel=(200, 214, 230), glow=(120, 176, 255), glow_alpha=0.45, rim=(110, 168, 226)),
+    "frost": dict(face=(244, 238, 228), red=(178, 40, 112), black=(52, 40, 124), trim=(206, 168, 84),
+                  steel=(214, 214, 226), glow=(190, 150, 255), glow_alpha=0.3, rim=(206, 172, 96)),
 }
 SUITS = "cdhs"
 COURT = "JQK"
@@ -118,3 +118,34 @@ def render(folder, path):
         x += w + 12
         sheet.alpha_composite(parts["back-" + deck].resize((w, h), Image.LANCZOS), (x, y))
     sheet.convert("RGB").save(path)
+
+
+NAMES = {"classic": "Card Room", "mali": "Lounge", "tavern": "Tavern", "fel": "Eldritch", "frost": "Celestial"}
+SHOWN = {"classic": "Kh", "mali": "Qs", "tavern": "Jd", "fel": "Kc", "frost": "Qh"}
+
+
+def decks_picture(folder, path):
+    """Each room's deck, its back with a picture card over it, for the README."""
+    from PIL import ImageDraw, ImageFilter, ImageFont
+    parts = load(folder)
+    title = ImageFont.truetype(str(Path(__file__).resolve().parent.parent / "media" / "fonts" / "Poppins-Bold.ttf"), 20)
+    w = 144
+    h = int(w * 180 / 128)
+    sheet = Image.new("RGBA", (1600, 323), (20, 19, 27, 255))
+    draw = ImageDraw.Draw(sheet)
+    for i, deck in enumerate(DECKS):
+        cx = 180 + i * 310
+        draw.text((cx, 50), NAMES[deck], font=title, fill=(255, 255, 255), anchor="ms")
+        back = parts["back-" + deck].convert("RGBA").resize((w, h), Image.LANCZOS)
+        face = card(parts, deck, SHOWN[deck], w)
+        for picture, x, y in ((back, cx - 132, 70), (face, cx - 12, 92)):
+            shadow = Image.new("RGBA", sheet.size, (0, 0, 0, 0))
+            shadow.paste((0, 0, 0, 140), (x + 3, y + 6), picture.split()[3])
+            sheet.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(6)))
+            sheet.alpha_composite(picture, (x, y))
+    sheet.convert("RGB").save(path, quality=92)
+
+
+if __name__ == "__main__":
+    import sys
+    decks_picture(sys.argv[1], sys.argv[2])

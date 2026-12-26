@@ -1,6 +1,7 @@
 -- The board renderer, set up for Spades: plays a practice table to a moment
 -- and dumps the whole game window.
 -- texlua tests/render-spades.lua <addon dir> <out file> <deck> <moment> [seed] [width] [height]
+-- <deck> picks that deck's room, which brings its own table and deck.
 -- Moments: bid (your bid), play (your turn, mid-hand), trick (a finished trick),
 -- scored (just after a hand). SPADES_MODE=partners, SPADES_RULES="jokers=1,blind=1".
 -- CHAT=1 shows sample chat lines.
@@ -12,7 +13,7 @@ local a = Client("Mali Gnosis")
 a:Login()
 Run(3)
 math.randomseed(SEED)
-if DECK ~= "default" then a.ns.SetGameOption("spades", "deck", DECK) end
+if DECK ~= "default" then a.ns.SetGameOption("spades", "room", a.ns.cards.Deck(DECK).room) end
 local mode = os.getenv("SPADES_MODE") or "solo"
 a.ns.tables.CreatePractice("spades", "normal", mode, a.ns.TableRules("spades", os.getenv("SPADES_RULES") or ""))
 Run(1)

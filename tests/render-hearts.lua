@@ -1,6 +1,7 @@
 -- The board renderer, set up for Hearts: plays a practice table to a moment
 -- and dumps the whole game window.
 -- texlua tests/render-hearts.lua <addon dir> <out file> <deck> <moment> [seed] [width] [height]
+-- <deck> picks that deck's room, which brings its own table and deck.
 -- Moments: pass (your pass, two cards picked), play (your turn, mid-hand),
 -- trick (a finished trick), scored (just after a hand). HEARTS_RULES="jack=1,moon=take".
 -- CHAT=1 shows sample chat lines.
@@ -12,7 +13,7 @@ local a = Client("Mali Gnosis")
 a:Login()
 Run(3)
 math.randomseed(SEED)
-if DECK ~= "default" then a.ns.SetGameOption("hearts", "deck", DECK) end
+if DECK ~= "default" then a.ns.SetGameOption("hearts", "room", a.ns.cards.Deck(DECK).room) end
 a.ns.tables.CreatePractice("hearts", "normal", nil, a.ns.TableRules("hearts", os.getenv("HEARTS_RULES") or ""))
 Run(1)
 local S = a.ns.games.hearts

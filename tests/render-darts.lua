@@ -2,6 +2,7 @@
 -- and dumps the board the same way.
 -- texlua tests/render-darts.lua <addon dir> <out file> <room> <mode> <darts thrown> [seed] [players]
 -- DART_STYLE, DART_COLORS and DART_BOARD set those options; RING=1 stops just after your last dart, ring showing.
+-- GLOW=<0..1> holds a dark board's lights at that level.
 -- WINDOW=<w>x<h> (and CHAT=1) draw the whole window instead of just the board.
 local source = io.open(arg[1] .. "/tests/render-board.lua"):read("a")
 local first = source:find("local a = Client%(\"Mali Gnosis\"%)")
@@ -36,6 +37,13 @@ for _ = 1, 4000 do
     Run(0.25)
 end
 Run(ring and 0.1 or 0.5)
+-- GLOW=<0..1> holds a dark board's lights at that level, for stills of them.
+local glow = tonumber(os.getenv("GLOW") or "")
+if glow and board.glow then
+    local c = board.glow.color
+    board.backlight:SetVertexColor(c[1], c[2], c[3], glow)
+    board.lights:SetVertexColor(1, 1, 1, glow)
+end
 -- WINDOW=1500x900 draws the whole game window at that size; CHAT=1 shows the
 -- chat with a few sample lines, which a practice table would fold away.
 local size = os.getenv("WINDOW")

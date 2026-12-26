@@ -177,6 +177,14 @@ def _(d):
 def _(d):
     stroke(d, [(52, 184), (44, 84), (96, 128), (128, 64), (160, 128), (212, 84), (204, 184)], closed=True)
 
+@icon("pawn")
+def _(d):
+    stroke(d, arc_points(128, 74, 30, 0, 360, 48), closed=True)
+    stroke(d, [(90, 120), (166, 120)])
+    stroke(d, [(110, 120), (100, 168), (82, 196)])
+    stroke(d, [(146, 120), (156, 168), (174, 196)])
+    rounded_rect(d, 62, 196, 194, 222, 10)
+
 @icon("eye")
 def _(d):
     stroke(d, arc_points(128, 212, 128, 228, 312) + arc_points(128, 44, 128, 48, 132), closed=True)
@@ -311,6 +319,22 @@ def _(d):
     stroke(d, arc_points(128, 128, 46, 0, 360, 48), closed=True, width=12)
     stroke(d, arc_points(128, 110, 13, 0, 360, 24), closed=True, width=9)
     stroke(d, arc_points(128, 143, 16, 0, 360, 24), closed=True, width=9)
+
+
+@icon("game-shuffleboard")
+def _(d):
+    # A puck seen from the thrower's end, sliding away with lines behind it.
+    def ellipse(cx, cy, rx, ry, start=0, end=360, steps=60):
+        return [(cx + rx * math.cos(math.radians(a)), cy + ry * math.sin(math.radians(a)))
+                for a in [start + (end - start) * i / steps for i in range(steps + 1)]]
+    cx, top, low, rx, ry = 150, 104, 146, 74, 34
+    stroke(d, ellipse(cx, top, rx, ry), closed=True, width=16)
+    stroke(d, ellipse(cx, low, rx, ry, 0, 180, 40), width=16)
+    stroke(d, [(cx - rx, top), (cx - rx, low)], width=16)
+    stroke(d, [(cx + rx, top), (cx + rx, low)], width=16)
+    stroke(d, ellipse(cx, top, 38, 17), closed=True, width=10)
+    for y, x0, x1 in ((96, 18, 56), (130, 6, 52), (164, 22, 58)):
+        stroke(d, [(x0, y), (x1, y)], width=14)
 
 
 def suit(d, kind):

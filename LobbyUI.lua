@@ -114,15 +114,21 @@ local function Joinable(t)
         or false
 end
 
+-- Somewhere else, or free to leave where you are for this table.
+local function Away(t)
+    local here = T.Where(ns.player)
+    return not here or (here ~= t and T.Free())
+end
+
 local function CanSit(t)
-    return not T.Where(ns.player) and T.Pending() == nil and Joinable(t) and t.open and true or false
+    return Away(t) and T.Pending() == nil and Joinable(t) and t.open and true or false
 end
 
 local function Hint(t)
     local here = T.Where(ns.player)
     if here == t then
         return "Click to open the table."
-    elseif not here and T.Pending() == nil and t.watch and T.Supported(t) then
+    elseif Away(t) and T.Pending() == nil and t.watch and T.Supported(t) then
         return "Click the table to watch."
     end
 end
@@ -131,7 +137,7 @@ local function OpenTable(t)
     local here = T.Where(ns.player)
     if here == t then
         ns.ShowTable(t)
-    elseif not here and T.Pending() == nil and t.watch and T.Supported(t) then
+    elseif Away(t) and T.Pending() == nil and t.watch and T.Supported(t) then
         T.Watch(t.id)
     end
 end
@@ -226,7 +232,7 @@ local function RefreshList(list)
             local supported = T.Supported(t)
             local open = Joinable(t)
             row.picture:SetTable(t, function(seat)
-                if not here and open then T.Sit(t.id, seat) end
+                if Away(t) and open then T.Sit(t.id, seat) end
             end)
             style.SetText(row.name, T.Name(t))
             row.lock:SetShown(not t.open)
@@ -256,9 +262,9 @@ local function RefreshList(list)
                 row.watch:SetText("Watch")
                 row.sit:SetFill(kit.GO)
                 row.sit:SetText("Sit")
-                row.sit:SetEnabled(not here and not busy and open and t.open and true or false)
+                row.sit:SetEnabled(Away(t) and not busy and open and t.open and true or false)
                 row.watch:SetShown(t.watch and supported)
-                row.watch:SetEnabled(not here and not busy)
+                row.watch:SetEnabled(Away(t) and not busy)
             end
             row:Show()
         else
@@ -433,7 +439,11 @@ end
 local function PlayerTip(row)
     if not row.player then return end
     local lines = {}
-    if ns.friends.Is(row.player) then lines[#lines + 1] = "Your friend" end
+    if ns.friends.OnList(row.player) then
+        lines[#lines + 1] = "Your friend"
+    elseif ns.friends.Is(row.player) then
+        lines[#lines + 1] = "You've played together"
+    end
     if row.offline then
         lines[#lines + 1] = "Not in " .. ns.TITLE .. " right now."
         ns.ui.Tip(row, row.player, table.concat(lines, "\n"))

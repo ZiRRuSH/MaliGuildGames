@@ -5,7 +5,7 @@
 <h1 align="center">🃏 Mali's Tavern</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.10-f29e3b" alt="Version 0.10">
+  <img src="https://img.shields.io/badge/version-0.10.1-f29e3b" alt="Version 0.10.1">
   <img src="https://img.shields.io/badge/WoW-Forever-8788ee" alt="WoW Forever">
   <img src="https://img.shields.io/badge/license-MIT-4d4066" alt="MIT license">
 </p>
@@ -13,7 +13,7 @@
 **Pull up a chair.** Mali's Tavern is an old-school game room for WoW Forever. Wander into the lobby, sit down at a table, and play Billiards, Shuffleboard, Spades, Hearts, 31, Texas Hold'em, Chess or Darts with your guildmates and friends, with lobby chat, table chat and room for anyone who'd rather watch. Nobody around? Practice against Jester and his crew.
 
 > ### 🍻 Still early days
-> The games play well and multiplayer is holding up, but there are bound to be a few bugs left to find. If you hit one, please report it: the game, what you were doing and what happened is all I need to track it down. Want a house rule, or a game you'd love to see? Just ask.
+> Thanks for all the feedback, it's finally letting me dial in the connection side. Addons can only talk to each other through WoW's own hidden chat messages, so all the "netcode" here is silent guild chat and whispers, and that's tricky to get just right. The games themselves play well. If you hit a bug, please report it: the game, what you were doing and what happened is all I need to track it down. Want a house rule, or a game you'd love to see? Just ask.
 >
 > I grew up on the old-school online game rooms, where you'd wander into a lobby, pull up a chair at a table, chat with whoever was there and play a few rounds. I want to bring that feeling to our guilds.
 >
@@ -42,6 +42,16 @@
     <td align="center"><a href="art/screenshots/9-your-table.jpg"><img src="art/screenshots/9-your-table.jpg" width="260" alt="Your table"></a><br><sub>Your table</sub></td>
   </tr>
 </table>
+
+<p align="center">
+  <sub>Every room has its own deck.</sub><br>
+  <a href="art/screenshots/decks.jpg"><img src="art/screenshots/decks.jpg" width="820" alt="The five card decks: Card Room, Lounge, Tavern, Eldritch and Celestial"></a>
+</p>
+
+<p align="center">
+  <sub>Every room has its own board and pieces.</sub><br>
+  <a href="art/screenshots/chess-sets.jpg"><img src="art/screenshots/chess-sets.jpg" width="820" alt="The chess boards with their pieces: Card Room leather, Lounge marble, Tavern inlay, Eldritch slate, Celestial starlight and Frosted glass, and the whole Fantasy set"></a>
+</p>
 
 <p align="center">
   <sub>Grandmaster Kibitz's Chess School teaches chess from the first move.</sub><br>

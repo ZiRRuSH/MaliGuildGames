@@ -61,7 +61,10 @@ def render(dump, out, scale=2):
         kind = r[0]
         l, t, rr, b = (float(v) * scale for v in r[1:5])
         alpha = float(r[9])
-        w, h = int(round(rr - l)), int(round(b - t))
+        # Like the client, a region covers the pixels whose centres fall inside it, so two
+        # regions that meet leave neither a gap nor an overlap.
+        px0, py0 = int(math.floor(l + 0.5)), int(math.floor(t + 0.5))
+        w, h = int(math.floor(rr + 0.5)) - px0, int(math.floor(b + 0.5)) - py0
         if kind == "Texture":
             path, coords, color, vertex, blend = r[10], r[11], r[12], r[13], r[14]
             rotation = float(r[15]) if len(r) > 15 and r[15] else 0.0
@@ -75,11 +78,29 @@ def render(dump, out, scale=2):
                 src = load(path)
                 c = [float(v) for v in coords.split(",")]
                 if len(c) == 8:
-                    # corners given one by one (a turned piece of an atlas): UL, LL, UR, LR
-                    ulx, uly, llx, lly, urx, ury = (v * d for v, d in zip(c[:6], (src.width, src.height) * 3))
+                    # corners given one by one (a turned piece of an atlas): UL, LL, UR, LR.
+                    # Like the client: a smaller copy of the texture (a mip) where it's drawn
+                    # smaller than it is, and outside 0..1 the edge texels stretched out (CLAMP).
                     sw, sh = max(1, w), max(1, h)
-                    img = src.transform((sw, sh), Image.AFFINE, ((urx - ulx) / sw, (llx - ulx) / sh, ulx,
-                                                                 (ury - uly) / sw, (lly - uly) / sh, uly), resample=Image.BILINEAR)
+                    dux, duy = (c[4] - c[0]) * src.width / sw, (c[5] - c[1]) * src.height / sw
+                    dvx, dvy = (c[2] - c[0]) * src.width / sh, (c[3] - c[1]) * src.height / sh
+                    texels = max(math.hypot(dux, duy), math.hypot(dvx, dvy))
+                    level = max(0, int(math.floor(math.log2(texels)))) if texels > 1 else 0
+                    mip = src
+                    for _ in range(level):
+                        if mip.width < 2 or mip.height < 2:
+                            break
+                        mip = mip.resize((max(1, mip.width // 2), max(1, mip.height // 2)), Image.BOX)
+                    pad = 64
+                    arr = np.pad(np.asarray(mip), ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+                    padded = Image.fromarray(arr, "RGBA")
+                    ulx, uly, llx, lly, urx, ury = (v * d for v, d in zip(c[:6], (mip.width, mip.height) * 3))
+                    fw, fh = max(rr - l, 1e-6), max(b - t, 1e-6)
+                    ax, bx = (urx - ulx) / fw, (llx - ulx) / fh
+                    ay, by = (ury - uly) / fw, (lly - uly) / fh
+                    ox, oy = px0 - l, py0 - t
+                    img = padded.transform((sw, sh), Image.AFFINE, (ax, bx, ulx + pad + ax * ox + bx * oy,
+                                                                    ay, by, uly + pad + ay * ox + by * oy), resample=Image.BILINEAR)
                 else:
                     x0, x1, y0, y1 = c[0] * src.width, c[1] * src.width, c[2] * src.height, c[3] * src.height
                     box = (int(round(min(x0, x1))), int(round(min(y0, y1))), int(round(max(x0, x1))), int(round(max(y0, y1))))
@@ -108,7 +129,7 @@ def render(dump, out, scale=2):
             a[..., 1] *= vg
             a[..., 2] *= vb
             a[..., 3] *= va * alpha
-            x, y = int(round(l)), int(round(t))
+            x, y = px0, py0
             if rotation:
                 im = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGBA")
                 im = im.rotate(math.degrees(rotation), expand=True, resample=Image.BICUBIC)

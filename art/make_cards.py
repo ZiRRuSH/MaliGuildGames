@@ -34,8 +34,8 @@ CHIPS = {
                                         (240, 210, 120)], spot=(255, 240, 200)),
     "fel": dict(kind="obsidian", colors=[(200, 230, 180), (240, 220, 80), (120, 236, 70), (60, 200, 120),
                                          (190, 90, 240)], spot=(220, 255, 200)),
-    "frost": dict(kind="ice", colors=[(240, 246, 252), (160, 210, 240), (90, 200, 210), (60, 110, 200),
-                                      (150, 120, 220)], spot=(255, 255, 255)),
+    "frost": dict(kind="star", colors=[(222, 226, 244), (100, 214, 255), (176, 124, 255), (250, 200, 90),
+                                       (255, 236, 170)], spot=(255, 255, 255)),
 }
 DENOMS = [1, 5, 25, 100, 500]
 
@@ -740,7 +740,7 @@ def chip(style, index, size=64):
         tw = d.textlength(label, font=f)
         d.text((s / 2 - tw / 2, s * sq / 2 - s * 0.2), label, font=f, fill=shade(col, 0.6))
     else:
-        base = (28, 18, 40) if kind == "glass" else (24, 26, 22) if kind == "obsidian" else shade(col, 0.95)
+        base = {"glass": (28, 18, 40), "obsidian": (24, 26, 22), "star": (20, 14, 44)}.get(kind, shade(col, 0.95))
         d.ellipse(top, fill=base)
         d.ellipse([s * 0.06, s * sq * 0.06, s * 0.94, s * sq * 0.94], outline=col, width=7)
         core = Image.new("L", img.size, 0)
@@ -754,6 +754,18 @@ def chip(style, index, size=64):
                 a = k / 5 * math.tau
                 cd.line([(s / 2, s * sq / 2), (s / 2 + math.cos(a) * s * 0.38, s * sq / 2 + math.sin(a) * s * sq * 0.38)],
                         fill=200, width=4)
+        elif kind == "star":
+            pts = []
+            for k in range(8):
+                a = k / 8 * math.tau - math.pi / 2
+                r = 0.34 if k % 2 == 0 else 0.09
+                pts.append((s / 2 + math.cos(a) * s * r, s * sq / 2 + math.sin(a) * s * sq * r))
+            cd.polygon(pts, fill=255)
+            rng = np.random.default_rng(index + 3)
+            for _ in range(7):
+                a, r = rng.random() * math.tau, 0.18 + rng.random() * 0.22
+                x, y = s / 2 + math.cos(a) * s * r, s * sq / 2 + math.sin(a) * s * sq * r
+                cd.ellipse([x - 4, y - 4, x + 4, y + 4], fill=200)
         else:
             for k in range(6):
                 a = k / 6 * math.tau
@@ -765,7 +777,7 @@ def chip(style, index, size=64):
         solid = Image.new("RGBA", img.size, (shade(col, 1.15) if kind != "ice" else (255, 255, 255)) + (0,))
         solid.putalpha(core)
         img.alpha_composite(solid)
-        if kind in ("glass", "ice"):
+        if kind in ("glass", "ice", "star"):
             ImageDraw.Draw(img).arc([s * 0.1, s * sq * 0.08, s * 0.9, s * sq * 0.9], 200, 260,
                                     fill=(255, 255, 255, 180), width=5)
     return img.resize((size, int(img.height * size / s)), Image.LANCZOS)
@@ -861,6 +873,155 @@ def rail_corner():
     lit_thread = np.clip(0.75 + (n[..., 0] * -0.2 + n[..., 1] * -0.2), 0, 1) * 255
     stitch = Image.fromarray(np.dstack([np.dstack([lit_thread] * 3), thread * on_rail * 255]).astype(np.uint8), "RGBA")
     return leather, shine, stitch
+
+
+def rail_material(deck):
+    """The rail in the deck's own material, coloured rather than tinted: buttoned plum
+    leather (Lounge) or violet lacquer with a silver inlay and a scatter of stars
+    (Celestial). Same outline and shadow as
+    the leather."""
+    w, h = TABLE_W, TABLE_H
+    ys, xs = np.mgrid[0:h // 2, 0:w // 2].astype(float) + 0.5
+    cx, cy = w / 2, h / 2
+
+    def dist(rx, ry):
+        return np.sqrt(((xs - cx) / rx) ** 2 + ((ys - cy) / ry) ** 2)
+
+    outer, inner = dist(*OUTER), dist(*INNER)
+    mx, my = (OUTER[0] + INNER[0]) / 2, (OUTER[1] + INNER[1]) / 2
+    mid = dist(mx, my)
+    on_rail = np.clip((1 - outer) * 120, 0, 1) * np.clip((inner - 1) * 120, 0, 1)
+    u = np.clip((mid - 1) * 2 / ((OUTER[0] - INNER[0]) / OUTER[0]), -1, 1)
+    phi = np.arctan2(np.abs(ys - cy) / my, np.abs(xs - cx) / mx)
+    grid = np.linspace(0, math.pi / 2, 2000)
+    step = np.sqrt((mx * np.sin(grid)) ** 2 + (my * np.cos(grid)) ** 2) * (grid[1] - grid[0])
+    arc = np.concatenate([[0], np.cumsum(step[:-1])])
+    along = np.interp(phi, grid, arc)
+    across = u * 23
+    roll = np.sqrt(1 - u * u) ** 0.8 * 0.55
+    rng = np.random.default_rng(5)
+
+    if deck == "mali":
+        count = round(arc[-1] / 34)
+        spacing = arc[-1] / count
+        da = (((along / spacing) - 0.25) % 1 - 0.5) * spacing
+        db = (((along / spacing) - 0.75) % 1 - 0.5) * spacing
+        d = np.minimum(np.hypot(da, across + 7.5), np.hypot(db, across - 7.5))
+        dimple = np.clip(1 - d / 13, 0, 1) ** 1.4
+        height = roll - dimple * 0.16
+        n = shading.normals(height, 22)
+        lit = np.clip(n[..., 2] * 0.8 - n[..., 0] * 0.25 - n[..., 1] * 0.35, 0, 1)
+        light = (0.2 + lit ** 2 * 0.95) * (1 - dimple * 0.45)
+        base = np.array([74, 32, 78], float) * (0.94 + pebbles((h // 2, w // 2), 2.8, 7) * 0.08)[..., None]
+        tone = base * light[..., None] * 1.25
+        button = np.clip(1 - d / 3.0, 0, 1)
+        tone = tone * (1 - button[..., None]) + np.array([30, 12, 34], float) * button[..., None]
+        tone += np.array([255, 230, 255], float) * (np.clip(1 - np.hypot(da + 0.7, across + 8.2) / 0.9, 0, 1)
+                                                  + np.clip(1 - np.hypot(db + 0.7, across - 6.8) / 0.9, 0, 1))[..., None] * 0.5
+    else:
+        height = roll
+        n = shading.normals(height, 22)
+        light = 0.3 + np.clip(n[..., 2], 0, 1) ** 2.2 * 0.85
+        tone = np.array([56, 46, 116], float)[None, None] * light[..., None] * 1.2
+        inlay = np.maximum(np.clip(1 - np.abs(u + 0.55) * 30, 0, 1), np.clip(1 - np.abs(u - 0.55) * 30, 0, 1))
+        tone = tone * (1 - inlay[..., None]) + np.array([214, 220, 236], float) * (light * inlay)[..., None]
+        stars = (rng.random(u.shape) > 0.994) * rng.random(u.shape)
+        stars = gaussian_filter(stars, 0.6) * 3
+        tone = tone + 255 * np.clip(stars, 0, 1)[..., None] * (np.abs(u) < 0.48)[..., None]
+        tone += 255 * (np.clip(n[..., 2], 0, 1) ** 50 * 0.35)[..., None]
+    tone = np.clip(tone * (1 - np.clip(np.abs(u) - 0.88, 0, 1) * 4)[..., None], 0, 255)
+    shadow = np.clip(1 - (outer - 1) * 14, 0, 1) * (outer > 1) * 0.55
+    vignette = np.clip((inner - 0.55) / 0.45, 0, 1) ** 2.2 * (inner < 1) * 0.42
+    alpha = np.maximum(on_rail, np.maximum(shadow, vignette))
+    rgb = np.where(on_rail[..., None] > 0.5, tone, 0)
+    return Image.fromarray(np.dstack([rgb, alpha * 255]).astype(np.uint8), "RGBA")
+
+
+def rail_classic():
+    """Card Room: the leather rail, coloured, with a polished cherry racetrack inside it
+    and a brass strip where the wood meets the felt."""
+    w, h = TABLE_W, TABLE_H
+    ys, xs = np.mgrid[0:h // 2, 0:w // 2].astype(float) + 0.5
+    x, y = np.abs(xs - w / 2), np.abs(ys - h / 2)
+    leather, _, _ = rail_corner()
+    hide = np.array(leather, float)
+    outer = np.sqrt((x / OUTER[0]) ** 2 + (y / OUTER[1]) ** 2)
+    on_rail = np.clip((1 - outer) * 120, 0, 1) * np.clip((np.sqrt((x / INNER[0]) ** 2 + (y / INNER[1]) ** 2) - 1) * 120, 0, 1)
+
+    lo, hi = np.full(x.shape, -40.0), np.full(x.shape, 120.0)
+    for _ in range(32):
+        mid = (lo + hi) / 2
+        inside = (x / (INNER[0] - mid)) ** 2 + (y / (INNER[1] - mid)) ** 2 < 1
+        lo, hi = np.where(inside, mid, lo), np.where(inside, hi, mid)
+    depth = (lo + hi) / 2
+    width, brass = 19.0, 2.6
+    t = np.clip(depth / width, 0, 1)
+    on_wood = np.clip((depth + 1.5) * 2, 0, 1) * np.clip((width - depth) * 2, 0, 1)
+
+    mx, my = INNER[0] - width / 2, INNER[1] - width / 2
+    phi = np.arctan2(y / my, x / mx)
+    grid = np.linspace(0, math.pi / 2, 2000)
+    step = np.sqrt((mx * np.sin(grid)) ** 2 + (my * np.cos(grid)) ** 2) * (grid[1] - grid[0])
+    arc = np.concatenate([[0], np.cumsum(step[:-1])])
+    along = np.interp(phi, grid, arc)
+    boards = 3
+    board = np.minimum((along / arc[-1] * boards).astype(int), boards - 1)
+    joint = np.abs(((along / arc[-1] * boards) + 0.5) % 1 - 0.5) * arc[-1] / boards
+
+    rng = np.random.default_rng(31)
+    lines = np.linspace(0, 2000, 8000)
+    profile = gaussian_filter(rng.standard_normal(lines.size), 2.2)
+    profile = profile / profile.std()
+    streak = gaussian_filter(rng.standard_normal(lines.size), 14)
+    streak = streak / streak.std()
+    wobble = np.zeros(x.shape)
+    for f, a in ((0.004, 6.0), (0.013, 2.0), (0.05, 0.4)):
+        wobble += np.sin(along * f * math.tau + board * 2.1 + f * 900) * a
+    v = (depth + wobble + board * 137.0 + 300) * 4
+    grain = np.interp(v, np.arange(lines.size), profile)
+    band = np.interp(v, np.arange(lines.size), streak)
+    dark = np.clip(grain * 0.5 + 0.25, 0, 1) ** 1.3
+    base = np.array([112, 44, 24], float) * (1 + band[..., None] * 0.1)
+    tone = base * (1 - dark[..., None] * 0.55)
+    pores = (rng.random(x.shape) > 0.985) * 0.25
+    tone *= (1 - pores)[..., None]
+
+    rise = np.sin(np.clip(t, 0, 1) * math.pi) ** 0.35
+    light = 0.62 + rise * 0.38
+    tone = tone * light[..., None]
+    gloss = np.exp(-((t - 0.4) / 0.06) ** 2) * 0.42 + np.exp(-((t - 0.42) / 0.22) ** 2) * 0.07
+    tone += np.array([255, 232, 214], float) * gloss[..., None] * (0.9 + band * 0.08)[..., None]
+    tone *= (1 - np.clip(1 - depth / 5, 0, 1) ** 1.6 * 0.5)[..., None]
+    seam = np.clip(1 - joint / 0.9, 0, 1)
+    tone *= (1 - seam * 0.55)[..., None]
+
+    strip = np.clip((depth - (width - brass)) * 3, 0, 1) * on_wood
+    shine = np.exp(-(((depth - (width - brass / 2)) / (brass / 2)) ** 2))
+    metal = np.array([150, 112, 52], float) + np.array([105, 95, 70], float) * shine[..., None]
+    tone = tone * (1 - strip[..., None]) + metal * strip[..., None]
+
+    rail_rgb = hide[..., :3] * np.array([150, 92, 52], float) / 255
+    rgb = np.where(on_rail[..., None] > 0.5, rail_rgb, tone)
+    felt_edge = np.sqrt((x / (INNER[0] - width)) ** 2 + (y / (INNER[1] - width)) ** 2)
+    vignette = np.clip((felt_edge - 0.55) / 0.45, 0, 1) ** 2.2 * 0.34 + np.clip(1 - (depth - width) / 6, 0, 1) ** 2 * 0.45
+    vignette *= depth > width
+    shadow = hide[..., 3] / 255 * (outer > 1)
+    alpha = np.maximum(np.maximum(on_rail, on_wood), np.maximum(shadow, vignette))
+    rgb = np.where((on_rail + on_wood)[..., None] > 0.5, rgb, 0)
+    return Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
+
+
+def star_stud():
+    """Celestial's stud: a small four-pointed silver star."""
+    s = 32 * SS
+    ys, xs = np.mgrid[0:s, 0:s].astype(float) + 0.5
+    x, y = xs / s * 2 - 1, ys / s * 2 - 1
+    r, th = np.hypot(x, y), np.arctan2(y, x)
+    reach = 0.3 + 0.62 * np.abs(np.cos(2 * th)) ** 8
+    a = np.clip((reach - r) * 24, 0, 1)
+    tone = np.clip(200 + 55 * np.clip(1 - r / 0.4, 0, 1), 0, 255)
+    img = Image.fromarray(np.dstack([tone, tone, tone, a * 255]).astype(np.uint8), "RGBA")
+    return img.resize((32, 32), Image.LANCZOS)
 
 
 def trim_corner():
@@ -1005,6 +1166,10 @@ def export(out):
     leather.save(out / "rail.tga")
     shine.save(out / "rail-shine.tga")
     stitch.save(out / "rail-stitch.tga")
+    for deck in ("mali", "frost"):
+        rail_material(deck).save(out / f"rail-{deck}.tga")
+    rail_classic().save(out / "rail-classic.tga")
+    star_stud().save(out / "stud-star.tga")
     trim_corner().save(out / "trim.tga")
     shadow_corner().save(out / "shadow.tga")
     surround_corner().save(out / "surround.tga")

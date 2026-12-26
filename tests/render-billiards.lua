@@ -1,7 +1,7 @@
 -- The board renderer, set up for billiards: plays a practice table to a moment
 -- and dumps the board.
 -- texlua tests/render-billiards.lua <addon dir> <out file> <deck> <mode> <moment> [seed]
--- Moments: break (placed behind the line, cue drawn back), aim (your shot, guides
+-- Moments: behind (placing the cue ball behind the line), break (placed behind the line, cue drawn back), aim (your shot, guides
 -- showing), roll (a shot partway through), next (the next-ball glow), place (ball in hand).
 -- RULES="race=5,callAll=1" sets table rules; WINDOW=<w>x<h> draws the whole window.
 -- ROOM=<room> picks the room (its table comes with it unless <deck> names one;
@@ -38,6 +38,7 @@ for _ = 1, 3000 do
     if match.result then break end
     local mine = S.Turn(state) == 1 and not board.play
     if mine and state.phase == "break" then
+        if STOP == "behind" then board.hover = { P.HEAD[1] - 60, P.HEAD[2] + 30 } board:PaintAim() Run(0.3) break end
         board:Place(P.HEAD[1] - 20, P.HEAD[2] + 40)
         board:AimAt(P.FOOT[1] - 50, P.FOOT[2])
         if STOP == "break" then board.pull = 70 board:PaintAim() break end

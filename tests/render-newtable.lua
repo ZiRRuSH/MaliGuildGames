@@ -36,13 +36,13 @@ for _, f in ipairs(a.frames) do
         f.content:SetPoint("TOPLEFT", f.scroll, "TOPLEFT", 0, 0)
     end
 end
-RENDER_ROOT, RENDER_HEIGHT = dialog, OPEN_LIST and 420 or nil
+RENDER_ROOT, RENDER_HEIGHT = dialog, OPEN_LIST and 460 or nil
 local H
 ]==]
 source = source:sub(1, first - 1) .. setup .. source:sub(last)
 arg = { addon, outPath, "tavern", "x", "x" }
 GAME_NAME, OPEN_LIST = ({ billiards = "Billiards", chess = "Chess", darts = "Darts", holdem = "Hold'em", spades = "Spades",
-    hearts = "Hearts", thirtyone = "31" })[game], open
+    hearts = "Hearts", thirtyone = "31", shuffleboard = "Shuffleboard" })[game], open
 HOUSE = tab == "house"
 local chunk, err = load(source, "render-newtable")
 if not chunk then error(err) end

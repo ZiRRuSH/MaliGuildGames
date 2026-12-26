@@ -834,6 +834,10 @@ function shuffle.Board(parent)
             self.swingCatch:Hide()
             return
         end
+        -- A hitch in the game doesn't move the needle: no frame advances it more than a little.
+        local gap = now - (swing.stepped or now)
+        if gap > 0.1 then swing.start = swing.start + gap - 0.05 end
+        swing.stepped = now
         local t = now - swing.start
         if swing.phase == "up" then
             swing.needle = t / THROW.rise
@@ -931,6 +935,12 @@ function shuffle.Board(parent)
             self.floatKit:Add("headline", text, color, "huge", WIDTH / 2, 272, now)
         end, at)
     end
+
+    -- Fifteen seconds left on your throw.
+    ns.Listen("TURNCLOCK", function(game)
+        local seat = ns.match.MySeat()
+        if game == shuffle and seat and board:IsVisible() then board:Headline(seat, "15 seconds!", { 1, 0.42, 0.36 }) end
+    end)
 
     -- A float over a puck that counted, where it lies.
     function board:Over(x, y, text, color, at)

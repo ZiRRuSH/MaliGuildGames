@@ -1,6 +1,8 @@
 -- Runs the mock client, plays a Hold'em practice table to a chosen moment and
 -- dumps every visible region of the board with its resolved rectangle.
--- texlua tests/render-board.lua <addon dir> <out file> <deck> <felt> <moment> [seed] [jesters] [log]
+-- texlua tests/render-board.lua <addon dir> <out file> <deck> <table> <moment> [seed] [jesters] [log]
+-- <deck> picks that deck's room, which brings its own table and deck; <table> is a room's
+-- deck key or a plain felt, for another table in that room ("default" for neither).
 local addon, outPath, deck, felt, stop, seed, bots = arg[1], arg[2], arg[3], arg[4], arg[5], tonumber(arg[6] or "7"), tonumber(arg[7] or "5")
 local lettering = arg[8] or "serif"
 local source = io.open(addon .. "/tests/comm-test.lua"):read("a")
@@ -48,8 +50,8 @@ a:Login()
 Run(3)
 math.randomseed(SEED)
 a.ns.tables.CreatePractice("holdem", "normal", "cash", { chips = "1000", blinds = "10" }, BOTS)
-if DECK ~= "default" then a.ns.SetGameOption("holdem", "deck", DECK) end
-if FELT ~= "default" then a.ns.SetGameOption("holdem", "felt", FELT) end
+if DECK ~= "default" then a.ns.SetGameOption("holdem", "room", a.ns.cards.Deck(DECK).room) end
+if FELT ~= "default" then a.ns.SetGameOption("holdem", "table", FELT) end
 a.ns.SetGameOption("holdem", "log", LETTERING == "log")
 local board = a.env.MaliGuildGamesGameholdem.board
 local H = a.ns.games.holdem

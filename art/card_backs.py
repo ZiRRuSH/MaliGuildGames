@@ -466,13 +466,15 @@ def sym_vec(n):
 
 # Arcane: a night sky and an arcane circle -----------------------------------------------------
 
-def arcane():
-    centre, edge, pale = (42, 84, 146), (12, 26, 60), (206, 232, 252)
+def celestial():
+    """Celestial: a violet night with a drift of nebula, small stars and their lines,
+    and a gold star in a gold ring."""
+    centre, edge, pale = (74, 44, 140), (16, 10, 38), (246, 236, 214)
     t = smooth(0, 1, R / (0.6 * H))
     img = np.asarray(centre, np.float32) * (1 - t[..., None]) + np.asarray(edge, np.float32) * t[..., None]
     neb = sym(shading.fbm((H, W), 41, scales=(40, 14, 4), weights=(0.5, 0.35, 0.15)))
     neb = np.clip((neb - 0.5) * 3.2, 0, 1)
-    img = screen(img, (130, 110, 220), neb * 0.32)
+    img = screen(img, (190, 120, 240), neb * 0.34)
     rng = np.random.default_rng(9)
     stars = []
     while len(stars) < 46:
@@ -493,7 +495,7 @@ def arcane():
             ld.line(pts, fill=255, width=int(0.35 * P))
     img = over(img, pale, np.array(lines, np.float32) / 255 * 0.22)
     img = screen(img, pale, blur(field, 1.2) * 1.2)
-    img = over(img, (240, 248, 255), field)
+    img = over(img, (255, 250, 236), field)
     sparkle = Image.new("L", (W, H), 0)
     sd = ImageDraw.Draw(sparkle)
     for x, y, b, r in stars:
@@ -505,8 +507,8 @@ def arcane():
     img = screen(img, pale, sp * 1.6)
 
     disk = np.clip(1 - (R - 40 * P) / (0.6 * P), 0, 1)
-    img = over(img, (14, 32, 70), disk)
-    img = screen(img, (60, 110, 190), np.clip(1 - R / (40 * P), 0, 1) ** 2 * 0.5)
+    img = over(img, (26, 14, 56), disk)
+    img = screen(img, (150, 90, 220), np.clip(1 - R / (40 * P), 0, 1) ** 2 * 0.5)
     marks = np.maximum.reduce([ring(40, 1.3), ring(35.6, 0.6), ring(23.5, 0.8)])
     tk = Image.new("L", (W, H), 0)
     td = ImageDraw.Draw(tk)
@@ -521,8 +523,8 @@ def arcane():
         e = 2.2 * P
         td.polygon([(x, y - e), (x + e, y), (x, y + e), (x - e, y)], fill=255)
     marks = np.maximum(marks, np.array(tk, np.float32) / 255)
-    img = screen(img, (120, 180, 255), blur(marks, 2) * 0.9)
-    img = over(img, pale, marks)
+    img = screen(img, (250, 200, 110), blur(marks, 2) * 0.9)
+    img = over(img, (236, 200, 120), marks)
 
     def star4(x, y, long, waist):
         pts = []
@@ -541,9 +543,9 @@ def arcane():
     st = mask(lambda d: d.polygon(star4(cx, cy, 32 * P, 3.5 * P), fill=255))
     small = mask(lambda d: d.polygon([(px, py) for px, py in star4(cx, cy, 17 * P, 2.5 * P)], fill=255))
     rot = np.array(Image.fromarray((small * 255).astype(np.uint8)).rotate(45, center=(cx, cy)), np.float32) / 255
-    img = screen(img, (150, 200, 255), blur(np.maximum(st, rot), 4) * 1.3)
-    img = lit(img, rot, (150, 190, 235), strength=7, gloss=0.5, scale=0.02)
-    img = lit(img, st, (226, 240, 255), strength=8, gloss=0.6, scale=0.02)
+    img = screen(img, (255, 200, 110), blur(np.maximum(st, rot), 4) * 1.3)
+    img = lit(img, rot, (230, 170, 80), strength=7, gloss=0.5, scale=0.02)
+    img = lit(img, st, (255, 236, 180), strength=8, gloss=0.6, scale=0.02)
     frame = np.maximum(rrect(7, 6, 0.8), rrect(9.6, 5, 0.45) * 0.6)
     img = over(img, pale, frame * 0.85)
     cs = Image.new("L", (W, H), 0)
@@ -553,16 +555,16 @@ def arcane():
             cd.polygon(star4(cx + fx * (W / 2 - 15 * P), cy + fy * (H / 2 - 15 * P), 4 * P, 0.7 * P), fill=255)
     corner = np.array(cs, np.float32) / 255
     img = screen(img, pale, blur(corner, 1.5))
-    img = over(img, (240, 248, 255), corner)
+    img = over(img, (255, 236, 180), corner)
     for flip in (False, True):
         y = H - 22 * P if flip else 22 * P
         d = np.hypot(X - cx, Y - y)
-        img = over(img, (14, 32, 70), np.clip(1 - (d - 8.5 * P) / (0.6 * P), 0, 1))
+        img = over(img, (26, 14, 56), np.clip(1 - (d - 8.5 * P) / (0.6 * P), 0, 1))
         img = over(img, pale, np.clip(1 - np.abs(d - 8.5 * P) / (0.45 * P), 0, 1))
         small = mask(lambda dd: dd.polygon(star4(cx, y, 6.6 * P, 1.0 * P), fill=255))
-        img = screen(img, (150, 200, 255), blur(small, 1.8) * 1.3)
-        img = lit(img, small, (226, 240, 255), strength=8, gloss=0.6, scale=0.02)
+        img = screen(img, (255, 200, 110), blur(small, 1.8) * 1.3)
+        img = lit(img, small, (255, 236, 180), strength=8, gloss=0.6, scale=0.02)
     return finish(img)
 
 
-BACKS = {"classic": card_room, "mali": lounge, "tavern": tavern, "fel": fel, "frost": arcane}
+BACKS = {"classic": card_room, "mali": lounge, "tavern": tavern, "fel": fel, "frost": celestial}

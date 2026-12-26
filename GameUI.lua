@@ -403,6 +403,11 @@ function ns.GameWindow()
     return current
 end
 
+function ns.GameBoardFor(gameId)
+    local window = windows[gameId]
+    return window and window.board
+end
+
 function ns.GameShown()
     return current ~= nil and current:IsShown()
 end

@@ -968,6 +968,12 @@ function pool.Board(parent)
         end)
     end
 
+    -- Fifteen seconds left on your shot.
+    ns.Listen("TURNCLOCK", function(game)
+        local seat = ns.match.MySeat()
+        if game == pool and seat and board:IsVisible() then board:Headline(seat, "15 seconds!", { 1, 0.42, 0.36 }) end
+    end)
+
     function board:Say(seat, voice, pause, step)
         self:Later(function()
             if self.table then self.speaker:Say(self.table, seat, voice, pause) end

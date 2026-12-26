@@ -307,8 +307,10 @@ CUE_THEMES = {
                    wrap=(88, 54, 34), sleeve=(120, 76, 38), inlay=(204, 162, 78)),
     "fel": dict(forearm=(36, 40, 34), points=(108, 222, 60), veneer=(190, 250, 150), trim=(120, 170, 110),
                 wrap=(22, 24, 22), sleeve=(30, 34, 28), inlay=(108, 222, 60)),
-    "frost": dict(forearm=(208, 204, 196), points=(110, 162, 228), veneer=(236, 244, 252), trim=(214, 224, 238),
-                  wrap=(58, 68, 88), sleeve=(176, 186, 200), inlay=(110, 162, 228)),
+    "frost": dict(forearm=(56, 42, 116), points=(226, 186, 96), veneer=(244, 238, 228), trim=(214, 214, 226),
+                  wrap=(30, 24, 56), sleeve=(62, 46, 124), inlay=(226, 186, 96)),
+    "ice": dict(forearm=(208, 204, 196), points=(110, 162, 228), veneer=(236, 244, 252), trim=(214, 224, 238),
+                wrap=(58, 68, 88), sleeve=(176, 186, 200), inlay=(110, 162, 228)),
 }
 def cue_half(s):  # half-width in texture px at distance s from the tip
     return 2.3 + s / LENGTH * 3.9

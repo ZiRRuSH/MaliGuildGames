@@ -309,8 +309,8 @@ function kit.Plate(parent, width, height)
             return
         end
         self.clock:SetWidth(math.max(1, (width - 20) * left / limit))
-        if left <= 10 then
-            self.clock:SetColorTexture(0.92, 0.3, 0.26, 0.95)
+        if left <= 15 then
+            self.clock:SetColorTexture(0.92, 0.3, 0.26, 0.55 + 0.4 * math.abs(math.sin(GetTime() * 5)))
         else
             self.clock:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.85)
         end

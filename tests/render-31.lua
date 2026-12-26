@@ -1,6 +1,7 @@
 -- The board renderer, set up for 31: plays a practice table to a moment and
 -- dumps the whole game window.
 -- texlua tests/render-31.lua <addon dir> <out file> <deck> <moment> [seed] [width] [height]
+-- <deck> picks that deck's room, which brings its own table and deck.
 -- Moments: turn (your turn to draw), discard (four cards, throw one), knocked
 -- (someone knocked), settled (hands shown, chips paid). RULES="lives=4,trips=1".
 -- CHAT=1 shows sample chat lines.
@@ -12,7 +13,7 @@ local a = Client("Mali Gnosis")
 a:Login()
 Run(3)
 math.randomseed(SEED)
-if DECK ~= "default" then a.ns.SetGameOption("thirtyone", "deck", DECK) end
+if DECK ~= "default" then a.ns.SetGameOption("thirtyone", "room", a.ns.cards.Deck(DECK).room) end
 a.ns.tables.CreatePractice("thirtyone", "normal", nil, a.ns.TableRules("thirtyone", os.getenv("RULES") or ""))
 Run(1)
 local S = a.ns.games.thirtyone

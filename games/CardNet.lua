@@ -134,11 +134,18 @@ end)
 
 -- A turn left too long gets Jester's move from your own addon, so the rest of
 -- the table isn't kept waiting. thinking(state): someone (not Jester) is on
--- the clock. Returns the game's TurnClock.
-local TURN_LIMIT, TICK_AT = 60, 10
+-- the clock. limit: the seconds a turn gets. The clock waits for the board to
+-- settle (a shot still rolling on your screen isn't your time), warns at WARN_AT
+-- and ticks again at TICK_AT. Returns the game's TurnClock.
+local TURN_LIMIT, WARN_AT, TICK_AT = 60, 15, 10
 
-function cardnet.Clock(game, thinking)
+function cardnet.Clock(game, thinking, limit)
+    limit = limit or TURN_LIMIT
     local clock = {}
+    local function Settled()
+        local board = ns.GameBoardFor and ns.GameBoardFor(game.id)
+        return not (board and board.Busy and board:Busy())
+    end
     local function Mine()
         local match = ns.match.Current()
         local t = T.Where(ns.player)
@@ -150,14 +157,23 @@ function cardnet.Clock(game, thinking)
         local state = match and match.state
         local key = state and not state.result and thinking(state)
             and (match.gameNumber .. ":" .. match.seq .. ":" .. state.turn) or nil
-        if key ~= clock.key then clock = { key = key, start = key and GetTime() or nil } end
+        if key ~= clock.key then clock = { key = key, seen = GetTime() } end
     end)
     cardnet.Every(function()
         local match = Mine()
-        if not match or not clock.start or clock.played then return end
+        if not match or not clock.key or clock.played then return end
+        if not clock.start then
+            if GetTime() - clock.seen < 0.25 or not Settled() then return end
+            clock.start = GetTime()
+        end
         local state, mine = match.state, ns.match.MySeat()
         if not mine or state.turn ~= mine or not thinking(state) then return end
-        local left = TURN_LIMIT - (GetTime() - clock.start)
+        local left = limit - (GetTime() - clock.start)
+        if left <= WARN_AT and not clock.warned then
+            clock.warned = true
+            ns.GameSound("turn")
+            ns.Notify("TURNCLOCK", game, left)
+        end
         if left <= TICK_AT and not clock.ticked then
             clock.ticked = true
             ns.GameSound("turn")
@@ -169,6 +185,6 @@ function cardnet.Clock(game, thinking)
     end)
     return function()
         if not Mine() or not clock.start then return nil end
-        return clock.start, TURN_LIMIT
+        return clock.start, limit
     end
 end

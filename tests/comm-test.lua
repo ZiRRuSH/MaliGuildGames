@@ -320,8 +320,8 @@ local function Client(name, options)
         end,
         GetTime = function() return now end,
         geterrorhandler = function() return function(err) error(err, 0) end end,
-        time = function() return math.floor(now) end,
-        date = function() return "00:00:00 " end,
+        time = function(at) return at and os.time(at) or math.floor(now) end,
+        date = function(format) return format == "*t" and os.date("*t", math.floor(now)) or "00:00:00 " end,
         wipe = function(t) for k in pairs(t) do t[k] = nil end return t end,
         unpack = table.unpack,
         CreateFrame = function(kind, name, parent, template)
@@ -900,11 +900,43 @@ Test("declined and busy invites", function()
     b.ns.tables.DeclineInvite()
     Run(1)
     Check(a:Said("Ithras Grimvalor declined your invite"), "no decline notice")
+    -- Alone at your own table before a game isn't busy: accepting closes it and moves you over.
     b.ns.tables.Create("chess", true, true)
+    Run(3)
+    local own = b.ns.tables.Mine().id
+    a.ns.tables.Invite("Ithras Grimvalor")
+    Run(1)
+    Check(b.ns.tables.Incoming() and not a:Said("busy") and not a:Said("sitting at another table"),
+        "an invite bounced off someone alone at their own table")
+    b.ns.tables.AcceptInvite()
+    Run(3)
+    Check(Seats(a, a.ns.tables.Mine().id) == "Mali Gnosis,Ithras Grimvalor" and not b.ns.tables.Get(own),
+        "accepting didn't close the empty table and move over")
+    -- Someone at a table with another player is busy, and the notice says why.
+    b.ns.tables.Leave()
+    Run(2)
+    b.ns.tables.Create("chess", true, true)
+    Run(3)
+    c.ns.tables.Sit(b.ns.tables.Mine().id, 0)
     Run(3)
     a.ns.tables.Invite("Ithras Grimvalor")
     Run(1)
-    Check(a:Said("Ithras Grimvalor is busy right now"), "no busy notice")
+    Check(a:Said("Ithras Grimvalor is sitting at another table right now"), "no busy notice for a full table")
+    -- Someone already answering another invite is told apart, and the same inviter asking twice isn't busy.
+    c.ns.tables.Leave()
+    b.ns.tables.Leave()
+    Run(2)
+    c.ns.tables.Create("chess", false, true)
+    Run(3)
+    c.ns.tables.Invite("Ithras Grimvalor")
+    Run(1)
+    a.ns.tables.Invite("Ithras Grimvalor")
+    Run(1)
+    Check(a:Said("Ithras Grimvalor is answering another invite"), "no notice for an open invite")
+    c.ns.tables.Invite("Ithras Grimvalor")
+    Run(1)
+    Check(not c:Said("busy") and not c:Said("answering another invite") and b.ns.tables.Incoming(),
+        "a second invite from the same player was turned away")
 end)
 
 Test("an invite in combat waits, and invites expire", function()
@@ -1669,6 +1701,7 @@ Test("the game opens in its own window and the board scales with it", function()
     window:Hide()
     local show = a:Button("Show game")
     Check(show, "no Show game button after closing the game window")
+    Check(show.fillColor == a.ns.tablekit.MALI, "Show game isn't in the Mali purple")
     show:Click()
     Check(a:Visible(window), "Show game didn't reopen it")
     Check(not a:Button("Show game"), "Show game still visible")
@@ -3146,11 +3179,11 @@ Test("chess Modern: a framed board in a room, with plaques, trays and a scoreshe
     local window = a.env.MaliGuildGamesGamechess
     local board = window.board
     Check(window.layout and board.look == "modern" and board.width == 900 and board.height == 584, "not Modern by default")
-    Check(board.room.shown and board.room.key == "terrace" and board.surfaceKey == "starlight" and board.setKey == "fantasy",
-        "not Arcane's board with the Fantasy set")
+    Check(board.room.shown and board.room.key == "terrace" and board.surfaceKey == "starlight"
+        and board.setKey == "staunton-marble", "not Celestial's board with its Staunton marble set")
     local e2 = Cell(a, "e2")
-    Check(e2.model.shown and e2.model.texture:find("fantasy%-white%-pawn$") and not e2.piece.fill.shown,
-        "no Fantasy pawn on e2")
+    Check(e2.model.shown and e2.model.texture:find("staunton%-marble%-white%-pawn$") and not e2.piece.fill.shown,
+        "no Staunton marble pawn on e2")
     Check(e2.back.texture:find("board%-starlight$") and not e2.file.text:find("%a"), "starlight squares, letters on the rim")
     Check(board.frame.letters[1].text == "a", "rim letters")
     Check(not a:Visible(board.list) and not a:Visible(board.topStrip), "the classic move list is showing")
@@ -3178,6 +3211,326 @@ Test("chess Modern: a framed board in a room, with plaques, trays and a scoreshe
     Check(ink.plain.shown and not ink.glide.shown and ink.plain.text == "exd8=Q+", "a long move ran off the scoresheet")
 end)
 
+local CHESS_SURFACES = { "inlay", "leather", "marble", "slate", "starlight", "ice" }
+local CHESS_SETS = { "staunton-wood", "staunton-marble", "cafe-wood", "slim-marble", "slim-metal", "crystal", "fantasy" }
+
+local function Point(region, which)
+    for i = #region.points, 1, -1 do
+        local p = region.points[i]
+        if p[1] == which then return p[4], p[5] end
+    end
+end
+
+Test("chess Modern: each board has its own moves panel, in its own ink, written inside its frame", function()
+    local a, b = ChessGame()
+    local board = a.env.MaliGuildGamesGamechess.board
+    a.ns.match.Play("e2e4")
+    Run(0.5)
+    b.ns.match.Play("e7e5")
+    Run(0.5)
+    local sheet, row = board.sheet, board.sheet.rows[1]
+    local seen, inks = {}, 0
+    for _, surface in ipairs(CHESS_SURFACES) do
+        a.ns.SetGameOption("chess", "surface", surface)
+        Run(0.1)
+        Check(sheet.paper.texture:find("sheet%-" .. surface .. "$"), surface .. " has another board's panel")
+        local shown = row.white.glide.shown and row.white.glide or row.white.plain
+        Check(shown.shown and row.white.text == "e4", surface .. ": the first move isn't written")
+        local ink = table.concat(shown.textColor or shown.color, ",")
+        if not seen[ink] then seen[ink], inks = true, inks + 1 end
+        local left = Point(sheet.paper, "TOPLEFT")
+        Check(Point(row.number, "LEFT") - left >= 12 and Point(shown, "LEFT") - left >= 12
+            and Point(row.line, "TOPLEFT") - left >= 12, surface .. ": the writing runs onto the panel's frame")
+    end
+    Check(inks == #CHESS_SURFACES, "boards share an ink: " .. inks .. " inks for " .. #CHESS_SURFACES .. " boards")
+end)
+
+Test("chess Modern: every texture each board and set draws is in the addon", function()
+    local a = ChessGame()
+    local window = a.env.MaliGuildGamesGamechess
+    local media = a.ns.style.MEDIA
+    local missing, checked, known = {}, 0, {}
+    local function Walk(frame)
+        for _, region in ipairs(frame.regions or {}) do
+            local path = type(region.texture) == "string" and region.texture
+            if path and path:sub(1, #media) == media and not known[path] then
+                known[path] = true
+                checked = checked + 1
+                local file = io.open(ROOT .. "media/" .. path:sub(#media + 1):gsub("\\", "/") .. ".tga", "rb")
+                if file then file:close() else missing[#missing + 1] = path:sub(#media + 1) end
+            end
+        end
+        for _, child in ipairs(frame.children or {}) do Walk(child) end
+    end
+    for _, surface in ipairs(CHESS_SURFACES) do
+        for _, set in ipairs(CHESS_SETS) do
+            a.ns.SetGameOption("chess", "surface", surface)
+            a.ns.SetGameOption("chess", "set", set)
+            Run(0.1)
+            Walk(window)
+        end
+    end
+    Check(checked >= 6 * 4 + 7 * 12, "only " .. checked .. " textures were looked at")
+    Check(#missing == 0, "missing: " .. table.concat(missing, ", "))
+end)
+
+-- A piece's texture, top row first: alpha by row, read straight from the TGA.
+local function TopRow(path)
+    local file = assert(io.open(path, "rb"))
+    local data = file:read("a")
+    file:close()
+    local width, height = data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
+    local topFirst = math.floor(data:byte(18) / 32) % 2 == 1
+    local start = 19 + data:byte(1)
+    for i = 0, height - 1 do
+        local stored = topFirst and i or height - 1 - i
+        for x = 0, width - 1 do
+            if data:byte(start + (stored * width + x) * 4 + 3) > 38 then return i, height end
+        end
+    end
+    return height, height
+end
+
+Test("chess Modern: every piece of every set stands inside its square", function()
+    local a = ChessGame()
+    local cell = Cell(a, "e1")
+    local square, size = cell:GetHeight(), cell.model:GetHeight()
+    local _, lift = Point(cell.model, "BOTTOM")
+    Check(square > 0 and size > square, "no square to measure against")
+    local over = {}
+    for _, set in ipairs(CHESS_SETS) do
+        for _, side in ipairs({ "white", "black" }) do
+            for _, name in ipairs({ "king", "queen", "rook", "bishop", "knight", "pawn" }) do
+                local top, height = TopRow(ROOT .. "media/chess/modern/" .. set .. "-" .. side .. "-" .. name .. ".tga")
+                local reach = lift + (height - top) / height * size
+                if reach > square then over[#over + 1] = string.format("%s %s %s %+.1f", set, side, name, reach - square) end
+            end
+        end
+    end
+    Check(#over == 0, "past the top of the square: " .. table.concat(over, ", "))
+end)
+
+-- A piece's coverage, read straight from its TGA: covered(x, y) for x, y from 0 to 1, top left first.
+local function Coverage(path)
+    local file = assert(io.open(path, "rb"))
+    local data = file:read("a")
+    file:close()
+    local width, height = data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
+    local topFirst = math.floor(data:byte(18) / 32) % 2 == 1
+    local start = 19 + data:byte(1)
+    return function(x, y)
+        local col, row = math.floor(x * width), math.floor(y * height)
+        if col < 0 or row < 0 or col >= width or row >= height then return false end
+        local stored = topFirst and row or height - 1 - row
+        return data:byte(start + (stored * width + col) * 4 + 3) > 38
+    end
+end
+
+-- The arrow geometry against the pieces, by the board's own sums.
+local function ArrowKit(a)
+    local chess = a.ns.games.chess
+    local L, sizes = chess.layout, chess.arrowSizes
+    local MSQ = L.square
+    local kit = { chess = chess, sizes = sizes, MSQ = MSQ }
+    function kit.Centre(name)
+        local file, rank = name:byte(1) - 97, name:byte(2) - 49
+        return L.x + (file + 0.5) * MSQ, L.y + (7 - rank + 0.5) * MSQ
+    end
+    local size = MSQ * 1.1
+    -- Whether a shape comes within two pixels of a piece standing on square.
+    function kit.Touches(cover, square, inside)
+        local cx, cy = kit.Centre(square)
+        local left, top = cx - size / 2, cy + MSQ / 2 - 1 - size
+        for px = math.floor(cx - MSQ / 2), math.ceil(cx + MSQ / 2) do
+            for py = math.floor(cy - MSQ / 2 - 12), math.ceil(cy + MSQ / 2) do
+                if inside(px + 0.5, py + 0.5) then
+                    for dx = -2, 2 do
+                        for dy = -2, 2 do
+                            if cover.at((px + dx - left) / size, (py + dy - top) / size) then return true end
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+    local half, headHalf = 4.5, sizes.head / 2 + 0.5
+    -- The head: a triangle back from the tip, and the tube behind it.
+    function kit.Head(points)
+        local tip, before = points[#points], points[#points - 1]
+        local vx, vy = tip[1] - before[1], tip[2] - before[2]
+        local length = math.sqrt(vx * vx + vy * vy)
+        local ux, uy = vx / length, vy / length
+        return function(x, y)
+            local along = (tip[1] - x) * ux + (tip[2] - y) * uy
+            local across = math.abs(-(x - tip[1]) * uy + (y - tip[2]) * ux)
+            if along >= 0 and along <= sizes.tip and across <= headHalf * along / sizes.tip then return true end
+            return along >= 0 and along <= length and across <= half
+        end
+    end
+    -- The tail: the round end and the tube leaving it.
+    function kit.Tail(points)
+        local tail, after = points[1], points[2]
+        local vx, vy = after[1] - tail[1], after[2] - tail[2]
+        local length = math.sqrt(vx * vx + vy * vy)
+        local ux, uy = vx / length, vy / length
+        return function(x, y)
+            local dx, dy = x - tail[1], y - tail[2]
+            if dx * dx + dy * dy <= half * half then return true end
+            local along = dx * ux + dy * uy
+            return along >= 0 and along <= length and math.abs(-dx * uy + dy * ux) <= half
+        end
+    end
+    return kit
+end
+
+local PIECE_NAMES = { k = "king", q = "queen", r = "rook", b = "bishop", n = "knight", p = "pawn" }
+
+Test("chess Modern: teaching arrows start and end clear of every set's pieces, whatever stands at either end", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(1)
+    local kit = ArrowKit(a)
+    local covers = {}
+    for letter, name in pairs(PIECE_NAMES) do
+        covers[letter] = {}
+        for _, set in ipairs(CHESS_SETS) do
+            for _, side in ipairs({ "white", "black" }) do
+                table.insert(covers[letter], { label = set .. " " .. side .. " " .. name,
+                    at = Coverage(ROOT .. "media/chess/modern/" .. set .. "-" .. side .. "-" .. name .. ".tga") })
+            end
+        end
+    end
+    -- Every way into e4 and out of it, two squares off, and every knight's L.
+    local ways = { { "c2" }, { "g2" }, { "c6" }, { "g6" }, { "e2" }, { "e6" }, { "c4" }, { "g4" },
+        { "e6", "d6" }, { "e6", "f6" }, { "e2", "d2" }, { "e2", "f2" }, { "c4", "c5" }, { "c4", "c3" }, { "g4", "g5" }, { "g4", "g3" } }
+    local problems = {}
+    for letter in pairs(PIECE_NAMES) do
+        for _, way in ipairs(ways) do
+            local out = { "e4" }
+            for _, name in ipairs(way) do out[#out + 1] = name end
+            local into = {}
+            for i = #out, 1, -1 do into[#into + 1] = out[i] end
+            if #out == 3 then into = { out[3], out[3]:sub(1, 1) .. "4", "e4" } end
+            if #out == 3 and out[3]:sub(2, 2) == "4" then into = { out[3], "e" .. out[3]:sub(2, 2), "e4" } end
+            local leaving = kit.chess.ArrowPoints(out, false, function(name) return name == "e4" and letter or nil end)
+            local coming = kit.chess.ArrowPoints(into, false, function(name) return name == "e4" and letter or nil end)
+            for _, cover in ipairs(covers[letter]) do
+                if kit.Touches(cover, "e4", kit.Tail(leaving)) then
+                    problems[#problems + 1] = cover.label .. ": the tail leaving for " .. table.concat(out, "-") .. " touches it"
+                end
+                if kit.Touches(cover, "e4", kit.Head(coming)) then
+                    problems[#problems + 1] = cover.label .. ": the head of " .. table.concat(into, "-") .. " touches it"
+                end
+            end
+        end
+    end
+    Check(#problems == 0, #problems .. " touches:\n      " .. table.concat(problems, "\n      ", 1, math.min(#problems, 12)))
+end)
+
+Test("chess Modern: an arrow into an empty square ends inside it, and even a one-square arrow points the right way", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(1)
+    local kit = ArrowKit(a)
+    local MSQ, least = kit.MSQ, kit.sizes.least
+    local problems = {}
+    for _, flipped in ipairs({ false, true }) do
+        for _, to in ipairs({ "e5", "e3", "d4", "f4", "d5", "f5", "d3", "f3", "e6", "g6", "b4", "h7" }) do
+            for _, mover in ipairs({ "p", "n", "b", "r", "q", "k" }) do
+                for _, target in ipairs({ false, "p", "k" }) do
+                    local squares = { "e4", to }
+                    local points = kit.chess.ArrowPoints(squares, flipped, function(name)
+                        if name == "e4" then return mover end
+                        if name == to then return target or nil end
+                    end)
+                    local tail, tip = points[1], points[2]
+                    local fx, fy = kit.Centre("e4")
+                    local tx, ty = kit.Centre(to)
+                    if flipped then
+                        fx, fy = 2 * a.ns.games.chess.layout.x + 8 * MSQ - fx, 2 * a.ns.games.chess.layout.y + 8 * MSQ - fy
+                        tx, ty = 2 * a.ns.games.chess.layout.x + 8 * MSQ - tx, 2 * a.ns.games.chess.layout.y + 8 * MSQ - ty
+                    end
+                    local length = math.sqrt((tip[1] - tail[1]) ^ 2 + (tip[2] - tail[2]) ^ 2)
+                    local label = string.format("%s e4-%s onto %s%s", mover, to, target or "nothing", flipped and ", flipped" or "")
+                    if length < least - 0.01 then problems[#problems + 1] = label .. string.format(": only %.1f long", length) end
+                    if (tip[1] - tail[1]) * (tx - fx) + (tip[2] - tail[2]) * (ty - fy) <= 0 then
+                        problems[#problems + 1] = label .. ": points the wrong way"
+                    end
+                    if not target and (math.abs(tip[1] - tx) >= MSQ / 2 or math.abs(tip[2] - ty) >= MSQ / 2) then
+                        problems[#problems + 1] = label .. ": the tip stops outside the square"
+                    end
+                end
+            end
+        end
+    end
+    Check(#problems == 0, #problems .. " problems:\n      " .. table.concat(problems, "\n      ", 1, math.min(#problems, 12)))
+end)
+
+-- A TGA's width and height, from its header.
+local function TgaSize(path)
+    local file = io.open(path, "rb")
+    if not file then return nil end
+    local data = file:read(18)
+    file:close()
+    return data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
+end
+
+Test("chess Modern: teaching arrows lie over the pieces, each drawn whole from art the board can find", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(1)
+    local art = a.ns.games.chess.arrowArt
+    local function Pow2(n)
+        local size = 8
+        while size < n do size = size * 2 end
+        return size
+    end
+    local want = {}
+    for _, length in ipairs(art.lengths) do want["arrow-" .. length] = { Pow2(length + 16), 32 } end
+    for _, length in ipairs(art.glows) do want["arrow-glow-" .. length] = { Pow2((length + 48) / 2), 32 } end
+    want["arrow-knight-tail"], want["arrow-knight-strip"] = { 16, 32 }, { 8, 32 }
+    want["arrow-knight-glow-tail"], want["arrow-knight-glow-strip"] = { 32, 32 }, { 4, 32 }
+    for _, turn in ipairs(art.turns) do
+        want["arrow-knight-turn-" .. turn], want["arrow-knight-glow-turn-" .. turn] = { 32, 128 }, { 32, 64 }
+    end
+    local wrong = {}
+    for name, size in pairs(want) do
+        local w, h = TgaSize(ROOT .. "media/chess/modern/" .. name .. ".tga")
+        if w ~= size[1] or h ~= size[2] then
+            wrong[#wrong + 1] = string.format("%s is %s, wants %dx%d", name, w and (w .. "x" .. h) or "missing", size[1], size[2])
+        end
+    end
+    table.sort(wrong)
+    Check(#wrong == 0, table.concat(wrong, "; "))
+    -- The longest arrow on the board still has a picture near its length.
+    Check(art.lengths[#art.lengths] >= 7 * 62 * math.sqrt(2) - 40, "no picture for the longest diagonal")
+
+    a.ns.charDB.chessSchool = { done = {} }
+    a.ns.chessSchool:Start(2)
+    Run(1)
+    local board = a.env.MaliGuildGamesChessSchool.board
+    board:Teach({ arrows = { { { "e2", "e4" }, "move" }, { { "c1", "h6" }, "attack" }, { { "g1", "g3", "f3" }, "defend" } } })
+    local shown = {}
+    for _, bit in ipairs(board.arrowBits) do
+        if bit:IsShown() then shown[#shown + 1] = bit end
+    end
+    Check(#shown == 2 + 2 + 6, #shown .. " arrow pictures shown, wants 10: each line whole with its glow, the knight in three parts and its glow")
+    local model = board.cells[1].model
+    Check(shown[1] and shown[1].parent:GetFrameLevel() > model.parent:GetFrameLevel(), "the arrows are drawn under the pieces")
+    -- Lying along a file or a rank, each picture is drawn exactly, never past its edges.
+    for i, bit in ipairs(shown) do
+        local path = tostring(bit.texture)
+        if i <= 2 or path:find("knight") then
+            local inside = #bit.coords == 8
+            for _, value in ipairs(bit.coords) do
+                if value < -0.0001 or value > 1.0001 then inside = false end
+            end
+            Check(inside, path .. " reaches past its picture's edge")
+        end
+    end
+end)
+
 Test("chess Modern: check and checkmate are called, with a word from the winner", function()
     local a, b = ChessGame()
     local board = a.env.MaliGuildGamesGamechess.board
@@ -3196,7 +3549,788 @@ Test("chess Modern: check and checkmate are called, with a word from the winner"
     end
     Check(Floating(board, "Checkmate!"), "no checkmate called: " .. FloatTexts(board))
     local rows = board.sheet.rows
-    Check(rows[3].white.text == "0-1  Checkmate", "the result isn't on the scoresheet: " .. tostring(rows[3].white.text))
+    Check(rows[3].white.text == "0-1" and rows[4].white.text == "Checkmate" and not rows[3].black.text,
+        "the result isn't on the scoresheet as score then reason: " .. tostring(rows[3].white.text) .. " / "
+        .. tostring(rows[4].white.text))
+end)
+
+Test("chess Modern: a resigned game writes its score and reason on two lines, inside the paper", function()
+    for _, surface in ipairs(CHESS_SURFACES) do
+        local a, b = ChessGame()
+        a.ns.SetGameOption("chess", "surface", surface)
+        local board = a.env.MaliGuildGamesGamechess.board
+        a.ns.match.Play("e2e4")
+        Run(0.4)
+        a.ns.match.Resign()
+        Run(1.5)
+        local rows = board.sheet.rows
+        Check(rows[2].white.text == "0-1" and rows[3].white.text == "White resigns",
+            surface .. ": the result lines are " .. tostring(rows[2].white.text) .. " / " .. tostring(rows[3].white.text))
+        local paper = board.sheet.paper
+        local right = Point(paper, "TOPLEFT") + 144
+        for index, row in ipairs(rows) do
+            for _, ink in ipairs({ row.white, row.black }) do
+                local shown = ink.glide.shown and ink.glide or (ink.plain.shown and ink.plain)
+                if shown then
+                    local left = Point(shown, "LEFT")
+                    local width = shown == ink.glide and shown:GetWidth() or shown:GetStringWidth()
+                    Check(left + width <= right - 12, surface .. ": line " .. index .. " (" .. tostring(ink.text)
+                        .. ") runs past the paper: ends at " .. (left + width) .. ", paper ends at " .. right)
+                end
+            end
+        end
+        a.ns.tables.Leave()
+        b.ns.tables.Leave()
+        Run(1)
+    end
+end)
+
+-- The chess school ------------------------------------------------------------------------------
+
+local function School()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.charDB.chessSchool = { done = {} }
+    a.ns.charDB.chessPuzzle = {}
+    return a, a.ns.chessSchool
+end
+
+-- Runs the clock until the school wants your move or your click, however long Kibitz talks.
+local function Settle(school, most)
+    for _ = 1, (most or 90) * 2 do
+        if school.awaiting or school.wantsSquare then return true end
+        Run(0.5)
+    end
+    return false
+end
+
+-- Opens a lesson, and if Kibitz plays its line through first, waits for that and clicks the
+-- board to start.
+local function Begin(a, school, id)
+    local index
+    for i, lesson in ipairs(a.ns.chessLessons.list) do
+        if lesson.id == id then index = i end
+    end
+    school:Start(index)
+    for _ = 1, 400 do
+        if school.ready or school.awaiting or school.wantsSquare then break end
+        Run(0.5)
+    end
+    if school.ready then school:Ready() end
+    return Settle(school)
+end
+
+local function LessonIndex(a, id)
+    for index, lesson in ipairs(a.ns.chessLessons.list) do
+        if lesson.id == id then return index end
+    end
+end
+
+local function ChatHas(window, pattern)
+    for _, line in ipairs(window.chat.lines or {}) do
+        if tostring(line):find(pattern) then return true end
+    end
+    return false
+end
+
+Test("chess school: the lobby's pawn opens the puzzle and the school, with a dot until today's puzzle is solved", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.charDB.chessPuzzle = {}
+    a.ns.ToggleLobby()
+    Run(1)
+    local window = a.ns.lobbyWindow
+    Check(a:Visible(window.pawn) and a:Visible(window.pawnDot), "no pawn with a dot in the lobby's title bar")
+    window.pawn:Click()
+    Check(a:Visible(window.chessMenu), "the pawn didn't open its menu")
+    Check(a:Text("^Daily chess puzzle$") and a:Text("^Kibitz's Chess School$"), "the menu's rows are missing")
+    Check(a:Text("^Today's puzzle is waiting%.$") and a:Text("^0 of 40 lessons done$"), "the rows don't say where you are")
+    window.chessMenu.puzzle:Click()
+    Run(1)
+    local school = a.env.MaliGuildGamesChessSchool
+    Check(a:Visible(school) and school.title.text == "Daily Puzzle", "the daily puzzle didn't open: " .. tostring(school.title.text))
+    local s = a.ns.chessSchool
+    s:Hurry()
+    local answer = a.ns.chessTeacher.Answer(s.state, s:Step())
+    while s:Step() and not s.finished do
+        answer = a.ns.chessTeacher.Answer(s.state, s:Step())
+        s:Play(answer)
+        Run(4)
+    end
+    Check(s.finished and a.ns.chessSchool.SolvedToday(), "solving the puzzle didn't count")
+    Check(not a:Visible(window.pawnDot), "the dot stayed after the puzzle was solved")
+    window.pawn:Click()
+    Check(a:Text("^Solved today%.  Streak: 1 day$"), "the menu doesn't say it's solved")
+end)
+
+Test("chess school: Kibitz teaches a lesson: his marks, right moves move on, wrong ones get a reason", function()
+    local a, school = School()
+    Begin(a, school, "fourmove")
+    local window = a.env.MaliGuildGamesChessSchool
+    Check(window.title.text == "Chess School: The four-move mate", "title: " .. tostring(window.title.text))
+    Check(ChatHas(window, "Grandmaster Kibitz") and ChatHas(window, "four moves and it's over"), "Kibitz didn't introduce the lesson")
+    Check(school.awaiting and window.status.text == "Play e4", "not waiting for e4: " .. tostring(window.status.text))
+    local board = window.board
+    Check(board.plaques.top.name.shown == false and a:Visible(window.panel.plaques.top.name)
+        and window.panel.plaques.top.name.text == "Kibitz", "Kibitz isn't on the top plaque")
+    Check(not a:Visible(board.trays.top.back), "the trays are still showing")
+    school:Play("e2e4")
+    Run(3)
+    Check(school.stepIndex == 2 and board.state.sans[2] == "e5", "Kibitz didn't answer e5")
+    Run(10)
+    Check(Cell(a, "f7").frame.shown and Cell(a, "f7").frame.vertex[1] == 1, "f7 isn't outlined in red")
+    local bits = 0
+    for _, bit in ipairs(board.arrowBits) do if bit.shown then bits = bits + 1 end end
+    Check(bits >= 2, "no arrow on the board")
+    school:Play("f1c4")
+    Run(10)
+    school:Play("d1g4")
+    Run(3)
+    Check(school.stepIndex == 3 and board.state.board[a.ns.games.chess.Parse("d1")] == "Q", "the wrong move stayed on the board")
+    school:Play("d1e2")
+    Run(3)
+    Check(ChatHas(window, "Here's the move: queen to h5"), "two misses didn't show the answer")
+    school:Play("d1f3")
+    Run(12)
+    Check(school.stepIndex == 4 and board.state.sans[6] == "Nd4" and ChatHas(window, "Knight to d4, to attack your queen"),
+        "Qf3 isn't taken as the other way in")
+    Check(board.selected == a.ns.games.chess.Parse("f3"), "the queen on f3 isn't picked up")
+    school:Play("f3f7")
+    Run(0.2)
+    Check(board.result and board.result.reason == "checkmate" and board.sheet.rows[5].white.text == "1-0"
+        and board.sheet.rows[6].white.text == "Checkmate", "the mate isn't on the board: " .. tostring(board.sheet.rows[5].white.text))
+end)
+
+Test("chess school: lesson steps end with exactly what to do, a miss repeats it, nobody is hurried, and puzzles stay quiet", function()
+    local a, school = School()
+    school:Start(1)
+    local window = a.env.MaliGuildGamesChessSchool
+    local function Count(text)
+        local n = 0
+        for _, line in ipairs(window.chat.lines or {}) do
+            if tostring(line):find(text, 1, true) then n = n + 1 end
+        end
+        return n
+    end
+    local ink = school.inkCode
+    local turn = ink .. "Click the highlighted square, e4."
+    Run(35)
+    Check(Count(turn) == 1, "the step didn't end with its turn line")
+    local lines = window.chat.lines
+    Check(tostring(lines[#lines]):find(turn, 1, true), "the turn line isn't the last thing said: " .. tostring(lines[#lines]))
+    window.board:Click(a.ns.games.chess.Parse("d4"))
+    Run(4)
+    Check(Count("That's d4.") == 1 and Count(turn) == 2, "a miss didn't name the square and say the turn again")
+    Run(120)
+    Check(Count("Still there?") == 0 and Count(turn) == 2, "a quiet student was hurried along")
+    window.board:Click(a.ns.games.chess.Parse("e4"))
+    Run(12)
+    Check(school.stepIndex == 2 and Count(ink .. "Click a1, the bottom left corner.") == 1, "the next step has no turn line")
+
+    school:OpenPuzzle(false)
+    Run(40)
+    Check(Count("to move, and there's a mate in") == 1, "the daily puzzle doesn't say what to do")
+    Check(Count(ink) == 0, "the daily puzzle gives an instruction")
+    local chess, wrong = a.ns.games.chess, nil
+    for sq = 21, 98 do
+        for _, m in ipairs(chess.MovesFrom(school.state, sq)) do
+            local uci = chess.Name(m.from) .. chess.Name(m.to)
+            if not wrong and uci ~= school.puzzle.moves[1]:sub(1, 4) then wrong = uci .. (m.promo or "") end
+        end
+    end
+    school:Play(wrong)
+    Run(6)
+    Check(Count(ink) == 0 and school.misses == 1, "a miss in the daily puzzle gives an instruction")
+    for _ = 1, 2 do
+        school:Play(wrong)
+        Run(6)
+    end
+    Check(school.misses == 3 and Count("Here's the move") == 0, "the daily puzzle gave the answer away after misses")
+    school:Hint()
+    Run(6)
+    Check(Count("Here's the move") == 0, "the first Hint gave the answer away")
+    school:Hint()
+    Run(6)
+    Check(Count("Here's the move") == 1, "the second Hint didn't show the move")
+
+    school:Start(LessonIndex(a, "backrank"))
+    Run(20)
+    school:Play(school:Step().want == "mate" and "d1d8" or school:Step().want)
+    Run(14)
+    Check(school.stepIndex == 2 and Count(ink .. "Checkmate me in one move.") >= 1, "a lesson's puzzle step has no instruction")
+end)
+
+Test("chess school: the step's piece is picked up for you, with its target ringed, and a hunt keeps it picked up", function()
+    local a, school = School()
+    school:Start(LessonIndex(a, "rook"))
+    local window = a.env.MaliGuildGamesChessSchool
+    local board = window.board
+    local chess = a.ns.games.chess
+    Run(20)
+    Check(board.selected == chess.Parse("d4"), "the rook isn't picked up")
+    Check(Cell(a, "d8").dot.shown and Cell(a, "d1").dot.shown, "the rook's moves don't show")
+    Check(Cell(a, "d8").frame.shown, "d8 isn't ringed")
+    board:Click(chess.Parse("d5"))
+    Run(4)
+    Check(board.selected == chess.Parse("d4") and school.stepIndex == 1, "after a miss the rook isn't picked up again")
+    board:Click(chess.Parse("d8"))
+    Run(10)
+    Check(school.stepIndex == 2 and not board.selected, "the next step, where you pick it up yourself, starts picked up")
+    Check(Cell(a, "h8").frame.shown, "h8 isn't ringed")
+    board:Click(chess.Parse("d8"))
+    board:Click(chess.Parse("h8"))
+    Run(2)
+    Settle(school)
+    Check(school.stepIndex == 3 and board.selected == chess.Parse("a1"), "the hunt doesn't pick up your rook")
+    board:Click(chess.Parse("a7"))
+    Run(2)
+    Check(board.selected == chess.Parse("a7"), "after a move the hunt doesn't pick the rook up again")
+
+    school:Start(LessonIndex(a, "values"))
+    Run(20)
+    Check(board.selected == chess.Parse("c3") and Cell(a, "d5").frame.shown and Cell(a, "e4").frame.shown,
+        "a find-it step gives the answer away: both captures should be outlined alike")
+end)
+
+Test("chess school: a new position mid-lesson gets a lead-in line and a moment on the old board first", function()
+    local a, school = School()
+    school:Start(LessonIndex(a, "castleearly"))
+    local window = a.env.MaliGuildGamesChessSchool
+    local chess = a.ns.games.chess
+    Run(30)
+    school:Play("e1g1")
+    local lead = "Here's another game, a few moves further along."
+    for _ = 1, 40 do
+        Run(0.25)
+        if ChatHas(window, lead) then break end
+    end
+    Check(ChatHas(window, lead), "no lead-in line")
+    Check(school.state.board[chess.Parse("g1")] == "K" and not window.board.teach, "the board changed before the lead-in line")
+    Run(8)
+    Check(school.stepIndex == 2 and school.state.board[chess.Parse("e1")] == "K", "the new position never came")
+end)
+
+Test("chess school: an opening is played through before you learn it, waits for your click, and is played again at the end", function()
+    local a, school = School()
+    local teacher = a.ns.chessTeacher
+    local index = LessonIndex(a, "italian")
+    local line = teacher.Line(a.ns.chessLessons.list[index])[1].moves
+    school:Start(index)
+    local window = a.env.MaliGuildGamesChessSchool
+    for _ = 1, 400 do
+        if school.ready then break end
+        Run(0.5)
+    end
+    Check(school.ready and #school.state.sans == #line and #line == 15, "the line wasn't played through first: "
+        .. tostring(school.state and #school.state.sans))
+    Check(ChatHas(window, "Here's the whole line first. Just watch.") and ChatHas(window, "Click the board when you're ready to learn it."),
+        "no word on watching, or on clicking to start")
+    Check(window.status.text == "Click the board to start" and not school.awaiting, "status: " .. tostring(window.status.text))
+    Run(30)
+    Check(school.ready and #school.state.sans == #line, "the line didn't stay on the board")
+    window.board:Click(a.ns.games.chess.Parse("a1"))
+    Settle(school)
+    Check(school.stepIndex == 1 and #school.state.sans == 0 and school.awaiting, "clicking the board didn't start the lesson")
+    for _ = 1, 20 do
+        if school.finished then break end
+        local step = school:Step()
+        school:Play(teacher.Answer(school.state, step))
+        for _ = 1, 120 do
+            Run(0.5)
+            if school.awaiting or school.finished then break end
+        end
+    end
+    Check(school.finished, "the lesson didn't finish")
+    for _ = 1, 400 do
+        if ChatHas(window, "From here, castle and get a rook to e1") then break end
+        Run(0.5)
+    end
+    Check(ChatHas(window, "Once more, start to finish") and #school.state.sans == #line, "no replay at the end")
+    Check(ChatHas(window, "From here, castle and get a rook to e1") and window.status.text == "Lesson done!", "no outro after the replay")
+end)
+
+Test("chess Modern: the promotion picker is a plate of the board's own tray, with names, and lights the piece under the mouse", function()
+    local a, school = School()
+    Begin(a, school, "pawn")
+    local chess = a.ns.games.chess
+    local window = a.env.MaliGuildGamesChessSchool
+    local board = window.board
+    for _ = 1, 3 do
+        school:Play(a.ns.chessTeacher.Answer(school.state, school:Step()))
+        Settle(school)
+    end
+    Check(school.stepIndex == 4 and board.selected == chess.Parse("e7"), "not at the promotion step with the pawn picked up")
+    board:Click(chess.Parse("e8"))
+    local picker = board.picker
+    Check(a:Visible(picker) and picker.title.text == "Promote your pawn", "no picker, or no title")
+    local plate = 0
+    for _, piece in ipairs(picker.plate) do
+        if a:Visible(piece) and tostring(piece.texture):find("parts%-" .. board.surfaceKey) then plate = plate + 1 end
+    end
+    Check(plate == 9 and not a:Visible(picker.maliFill), "the plate isn't the board's tray art: " .. plate)
+    local names = {}
+    for _, button in ipairs(picker.buttons) do names[#names + 1] = button.label.text end
+    Check(table.concat(names, " ") == "Queen Rook Bishop Knight", "names: " .. table.concat(names, " "))
+    local queen = picker.buttons[1]
+    queen.scripts.OnEnter(queen)
+    local move = a.ns.games.chess.teachColors[board.surfaceKey].move
+    Check(queen.lit.shown and queen.lit.vertex[1] == move[1] and queen.lit.vertex[3] == move[3], "the piece under the mouse isn't lit")
+    queen.scripts.OnLeave(queen)
+    Check(not queen.lit.shown, "the light stayed")
+    queen:Click()
+    Run(2)
+    Check(not a:Visible(picker) and school.state.board[chess.Parse("e8")] == "Q", "choosing the queen didn't promote")
+end)
+
+Test("chess school: /mgg debug school reset starts the school over, and unlock opens every lesson", function()
+    local a, school = School()
+    a:Slash("debug school unlock")
+    Check(school.Done(1) and school.Done(#a.ns.chessLessons.list) and school.Current() == #a.ns.chessLessons.list + 1,
+        "unlock didn't open every lesson")
+    a:Slash("debug school reset")
+    Check(not school.Done(1) and school.Current() == 1 and a:Said("back to the first lesson"), "reset didn't start over")
+    a:Slash("debug school")
+    Check(a:Said("/mgg debug school reset"), "no help for the school tool")
+end)
+
+Test("chess school: the board lesson takes taps, and lone pieces aren't answered, a dash on the sheet", function()
+    local a, school = School()
+    school:Start(1)
+    local window = a.env.MaliGuildGamesChessSchool
+    Settle(school)
+    Check(school.wantsSquare and window.status.text == "Click e4", "not asking for a click: " .. tostring(window.status.text))
+    window.board:Click(a.ns.games.chess.Parse("d4"))
+    Run(2)
+    Check(ChatHas(window, "That's d4"), "a wrong tap wasn't named")
+    window.board:Click(a.ns.games.chess.Parse("e4"))
+    Run(6)
+    Check(school.stepIndex == 2, "the right tap didn't move on")
+    school:Start(LessonIndex(a, "rook"))
+    Run(20)
+    school:Play("d4d8")
+    Run(4)
+    local rows = window.board.sheet.rows
+    Check(rows[1].white.text == "Rd8" and rows[1].black.text == "-", "the sheet: " .. tostring(rows[1].white.text) .. " "
+        .. tostring(rows[1].black.text))
+    Check(window.board.state.side == "w", "the lone rook's side lost its turn")
+end)
+
+Test("chess school: lessons open in order, done ones replay, and progress is your character's", function()
+    local a, school = School()
+    Check(school.Current() == 1 and school.Unlocked(1) and not school.Unlocked(2), "the first lesson isn't the only one open")
+    school:Start(1)
+    Run(5)
+    local window = a.env.MaliGuildGamesChessSchool
+    local rows = window.panel.rows
+    Check(rows[1].current and rows[1].open and not rows[2].open and rows[2].name.textColor[1] < 0.6, "row states")
+    rows[2]:Click()
+    Check(school.lessonIndex == 1, "a locked lesson opened")
+    school:Finish()
+    Check(school.Done(1) and school.Unlocked(2) and a.ns.charDB.chessSchool.done.board, "finishing didn't count")
+    Check(window.panel.hint.label.text == "Next", "Hint didn't turn into Next")
+    window.panel.hint:Click()
+    Run(1)
+    Check(school.lessonIndex == 2, "Next didn't open the next lesson")
+    window.panel.rows[1]:Click()
+    Check(school.lessonIndex == 1, "a done lesson didn't replay")
+    window.panel.right:Click()
+    Check(school.browse == 2 and window.panel.header.text == "Part 2: Playing well", "the arrows don't change part")
+    Check(school.Badge() == "pawn", "badge: " .. school.Badge())
+    for index = 1, 13 do a.ns.charDB.chessSchool.done[a.ns.chessLessons.list[index].id] = true end
+    Check(school.Badge() == "knight", "Part 2 isn't a knight")
+    for index = 1, 39 do a.ns.charDB.chessSchool.done[a.ns.chessLessons.list[index].id] = true end
+    Check(school.Badge() == "rook" and school.Current() == 40 and school.Unlocked(40), "graduation isn't next")
+    a.ns.charDB.chessSchool.done.graduation = true
+    Check(school.Badge() == "queen", "graduating didn't make a queen")
+    local plaques = window.panel.plaques
+    Check(plaques.top.medal:GetWidth() == 40 and plaques.bottom.medal:GetWidth() == 28, "Kibitz's coin isn't drawn bigger for its flare")
+end)
+
+Test("chess school: Pawn Wars and the mate drills play against Kibitz, and Restart sets the step up again", function()
+    local a, school = School()
+    school:Start(LessonIndex(a, "pawnwars"))
+    Run(20)
+    local chess = a.ns.games.chess
+    for _ = 1, 40 do
+        if not school.awaiting then break end
+        local moves = chess.LegalMoves(school.state)
+        school:Play(chess.Uci(moves[1]))
+        -- Kibitz may think a while; wait for his move, or the end.
+        for _ = 1, 40 do
+            Run(0.5)
+            if school.awaiting or school.finished or school.state.result then break end
+        end
+    end
+    Run(3)
+    Check(not school.awaiting, "the game never ended")
+    local window = a.env.MaliGuildGamesChessSchool
+    Check(school.finished or window.status.text == "Press Restart to try again", "no way on after Pawn Wars: " .. tostring(window.status.text) .. " / " .. tostring(school.state.result and school.state.result.reason))
+    school:Start(LessonIndex(a, "queenking"))
+    Settle(school)
+    school:Play("d1d3")
+    Run(0.3)
+    Check(window.status.text == "Kibitz is thinking...", "Kibitz isn't thinking")
+    Run(4)
+    Check(school.awaiting and #school.state.sans == 2, "Kibitz didn't answer")
+    school:Restart()
+    Check(#school.state.sans == 0 and school.awaiting, "Restart didn't set the step up again")
+end)
+
+Test("chess school: graduation is a whole game against Kibitz, with coaching, and a win makes you a queen", function()
+    local a, school = School()
+    for index = 1, 39 do a.ns.charDB.chessSchool.done[a.ns.chessLessons.list[index].id] = true end
+    school:Start(40)
+    Settle(school)
+    local chess = a.ns.games.chess
+    local window = a.env.MaliGuildGamesChessSchool
+    math.randomseed(5)
+    for _ = 1, 150 do
+        if not school.awaiting then break end
+        local moves = chess.LegalMoves(school.state)
+        school:Play(chess.Uci(moves[math.random(#moves)]))
+        for _ = 1, 40 do
+            Run(0.5)
+            if school.awaiting or school.finished or school.state.result then break end
+        end
+    end
+    Check(ChatHas(window, "can be taken for free") or ChatHas(window, "attacked and unguarded"), "Kibitz never coached")
+    Check(not school.awaiting or #school.state.sans >= 100, "the game stalled")
+    -- A win, set up: mate in one on the board.
+    school:Start(40)
+    Run(20)
+    school.state = chess.Lesson("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")
+    school:Await()
+    school:Play("a1a8")
+    Run(10)
+    Check(school.Done(40) and school.Badge() == "queen" and ChatHas(window, "it's a queen now"), "winning didn't graduate you")
+end)
+
+Test("chess school: Kibitz answers only after your move has landed", function()
+    local a, school = School()
+    school:OpenPuzzle(false)
+    school.puzzle = a.ns.chessTeacher.Puzzle("n3r3/3b4/2pk1pP1/p2p1p1R/P2P1P2/K4N2/2r3P1/R4B2 b - - 3 38|e8e3 f1d3 e3d3|r")
+    school.steps = a.ns.chessTeacher.PuzzleSteps(school.puzzle)
+    school.state = nil
+    school:StartStep(1)
+    Run(5)
+    local board = a.env.MaliGuildGamesChessSchool.board
+    school:Play("e8e3")
+    Run(0.25)
+    Check(#school.state.moves == 1 and board.state.sans[1] == "Re3+", "Kibitz answered before your rook landed: "
+        .. table.concat(school.state.moves, " "))
+    Run(1)
+    Check(#school.state.moves == 2 and school.state.moves[2] == "f1d3", "Kibitz didn't answer: " .. table.concat(school.state.moves, " "))
+end)
+
+Test("chess school: the daily puzzle keeps a streak, and Hit me again doesn't count", function()
+    local a, school = School()
+    local teacher = a.ns.chessTeacher
+    school:OpenPuzzle(false)
+    Run(10)
+    local function Solve()
+        for _ = 1, 6 do
+            Settle(school, 30)
+            if school.finished then break end
+            school:Play(teacher.Answer(school.state, school:Step()))
+            for _ = 1, 30 do
+                Run(0.5)
+                if school.awaiting or school.finished then break end
+            end
+        end
+    end
+    Solve()
+    Check(school.Streak() == 1 and school.SolvedToday(), "no streak after solving")
+    a.ns.charDB.chessPuzzle.last = teacher.Today() - 1
+    school:OpenPuzzle(false)
+    Run(10)
+    Solve()
+    Check(school.Streak() == 2, "the streak didn't grow: " .. school.Streak())
+    school:OpenPuzzle(true)
+    Run(10)
+    Solve()
+    Check(school.Streak() == 2 and school.finished, "an extra puzzle changed the streak")
+    a.ns.charDB.chessPuzzle.last = teacher.Today() - 2
+    Check(school.Streak() == 0, "a missed day kept the streak")
+end)
+
+Test("chess school: Monday's mate in three gets Kibitz's toughest answer, and any second move that mates in time works", function()
+    local a, school = School()
+    local teacher = a.ns.chessTeacher
+    local P = a.ns.chessPuzzles
+    local week
+    for m = 1, #P.monday do
+        if #teacher.Puzzle(P.monday[m % #P.monday + 1]).seconds > 1 then week = m break end
+    end
+    Check(week, "no Monday puzzle with more than one second move to test")
+    local today = teacher.Today
+    teacher.Today = function() return 7 * week - 3 end
+    school:OpenPuzzle(false)
+    teacher.Today = today
+    local window = a.env.MaliGuildGamesChessSchool
+    local puzzle = school.puzzle
+    Check(puzzle.n == 3 and window.panel.header.text == "Mate in three", "Monday isn't a mate in three: " .. tostring(window.panel.header.text))
+    Check(Settle(school), "the puzzle never asked for a move")
+    school:Play(puzzle.moves[1])
+    Check(Settle(school), "no second move asked for")
+    Check(school.state.moves[2] == puzzle.moves[2], "Kibitz didn't give his toughest answer: " .. tostring(school.state.moves[2]))
+    local dual
+    for _, second in ipairs(puzzle.seconds) do
+        if second ~= puzzle.moves[3] then dual = second end
+    end
+    school:Play(dual)
+    Check(Settle(school), "Kibitz didn't answer the other second move")
+    Check(#school.state.moves == 4 and school.misses == 0, "the other second move wasn't taken: " .. table.concat(school.state.moves, " "))
+    school:Play(teacher.Answer(school.state, school:Step()))
+    for _ = 1, 30 do
+        if school.finished then break end
+        Run(0.5)
+    end
+    Check(school.finished and school.state.result and school.state.result.reason == "checkmate", "the puzzle didn't end in mate")
+end)
+
+Test("chess school: changing lessons clears the chat and puts the new board up at once, openings included", function()
+    local a, school = School()
+    local chess = a.ns.games.chess
+    school:Start(LessonIndex(a, "values"))
+    Check(Settle(school), "the first lesson never asked for a move")
+    local window = a.env.MaliGuildGamesChessSchool
+    local old = window.board.state
+    school:Start(LessonIndex(a, "italian"))
+    Check(window.board.state ~= old and window.board.state == school.state, "the last lesson's board stayed up")
+    Check(chess.Fen(school.state):find("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR", 1, true) == 1, "the opening doesn't start from the first position")
+    Check(window.board.teach == nil and #window.chat.lines == 1, "marks or the old chat stayed: " .. #window.chat.lines .. " lines")
+    Run(6)
+    Check(#window.chat.lines > 1, "Kibitz didn't start the introduction")
+    old = window.board.state
+    school:Start(LessonIndex(a, "fork"))
+    Check(window.board.state ~= old and #window.chat.lines == 1, "switching mid-introduction kept the board or the chat")
+    Run(6)
+    school:Start(school.lessonIndex)
+    Check(#window.chat.lines == 1, "Restart kept the chat")
+end)
+
+Test("chess help: the school is a click away, but waits while you play a person", function()
+    local a, b = ChessGame()
+    local window = GameWindowOf(a, "chess")
+    window.help:Click()
+    local button = window.rules.buttons[1]
+    Check(button and button.label.text == "Open the Chess School", "the chess help has no school button")
+    Check(not button:IsEnabled() and button.note.text == "It'll be here after your game.", "the school is offered mid-game against a person")
+    a.ns.chessSchool.Open()
+    Run(2)
+    local school = a.env.MaliGuildGamesChessSchool
+    Check(school:IsShown(), "the school didn't open from the lobby menu's call")
+    Check(a.ns.match.Play("e2e4"), "the live game stopped taking moves with the school open")
+    Run(1)
+    Check(Fen(a) == Fen(b) and Fen(b):find("4P3", 1, true), "the live game didn't carry on")
+    Check(school.board.state ~= a.ns.match.Current().state, "the school's board is the live game's")
+    school:Hide()
+    a.ns.match.Resign()
+    Run(2)
+    Check(button:IsEnabled() and button.note.text == "Picks up where you left off.", "the button didn't light up after the game")
+    button:Click()
+    Run(1)
+    Check(school:IsShown() and a.ns.chessSchool.mode == "lesson", "the button didn't open the school")
+
+    local c = Client("Ithras Grimvalor")
+    c:Login()
+    Run(3)
+    c.ns.tables.CreatePractice("chess", "easy")
+    Run(2)
+    local practice = GameWindowOf(c, "chess")
+    practice.help:Click()
+    Check(practice.rules.buttons[1]:IsEnabled(), "the school waits during a game against the computer")
+end)
+
+-- Text measured the way the game draws it, from the font files.
+local FONT_WIDTHS = dofile(ROOT .. "tests/fontwidths.lua")
+local function Measure(region)
+    local text = tostring(region.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local name = tostring(region.font or ""):match("([%w%-]+%.ttf)$")
+    local widths = name and FONT_WIDTHS[name]
+    local size = region.fontHeight or 12
+    local width = 0
+    for i = 1, #text do
+        width = width + (widths and (widths[text:byte(i)] or 60) or 55) * size / 100
+    end
+    -- Text under 10 draws wider in the game than the font's own widths say (each letter lands
+    -- on whole pixels): "Part 4: Checkmates" at 9 measured 85 here but needed about 93 there,
+    -- while at 10, "Look before moving" fits as measured.
+    if size < 10 then width = width * 1.1 end
+    if region.w and region.wordWrap == false and region.limitWidth then width = math.min(width, region.w) end
+    return width
+end
+
+-- Where a region sits on the board, from its anchors: left, top, right, bottom, y downward.
+local function BoardRect(region, board)
+    if region == board then return 0, 0, 900, 584 end
+    local text = region.kind == "FontString"
+    local w = text and Measure(region) or (region.w or 0)
+    local h = text and (region.fontHeight or 12) or (region.h or 0)
+    if text and region.limit then w = math.min(w, region.limit) end
+    local L, R, T, B, CX, CY
+    for _, p in ipairs(region.points or {}) do
+        if p[1] == "ALL" then
+            L, T, R, B = BoardRect(p[2] or region.parent, board)
+        else
+            local point, rel, relPoint, x, y = p[1], region.parent, nil, 0, 0
+            if type(p[2]) == "table" then
+                rel, relPoint, x, y = p[2], p[3] or point, p[4] or 0, p[5] or 0
+            elseif type(p[2]) == "string" then
+                relPoint, x, y = p[2], p[3] or 0, p[4] or 0
+            else
+                relPoint, x, y = point, p[2] or 0, p[3] or 0
+            end
+            local l, t, r, b = BoardRect(rel, board)
+            local ax = relPoint:find("LEFT") and l or (relPoint:find("RIGHT") and r or (l + r) / 2)
+            local ay = relPoint:find("TOP") and t or (relPoint:find("BOTTOM") and b or (t + b) / 2)
+            ax, ay = ax + x, ay - y
+            if point:find("LEFT") then L = ax elseif point:find("RIGHT") then R = ax else CX = ax end
+            if point:find("TOP") then T = ay elseif point:find("BOTTOM") then B = ay else CY = ay end
+        end
+    end
+    if not L and not R and not CX then L = 0 end
+    if not T and not B and not CY then T = 0 end
+    if L and R then w = R - L elseif L then R = L + w elseif R then L = R - w else L, R = CX - w / 2, CX + w / 2 end
+    if T and B then h = B - T elseif T then B = T + h elseif B then T = B - h else T, B = CY - h / 2, CY + h / 2 end
+    return L, T, R, B
+end
+
+Test("chess school: nothing in the panel or on the plaques overlaps or leaves its frame, in any part or step", function()
+    local a, school = School()
+    school:Start(1)
+    Run(1)
+    local window = a.env.MaliGuildGamesChessSchool
+    local board, panel = window.board, window.panel
+    local L = a.ns.games.chess.layout
+    local inner = school.inner
+    local frame = { inner.left, inner.top, inner.right, inner.bottom }
+    local problems = {}
+    -- The inside the panel keeps to really is inside the frame, on every board: map its edges
+    -- back into the tray art and check they land on the dark field, not the bright frame.
+    for _, surface in ipairs(CHESS_SURFACES) do
+        local file = assert(io.open(ROOT .. "media/chess/modern/parts-" .. surface .. ".tga", "rb"))
+        local data = file:read("a")
+        file:close()
+        local width, height = data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
+        local topFirst = math.floor(data:byte(18) / 32) % 2 == 1
+        local start = 19 + data:byte(1)
+        local function Lum(u, v)
+            local col, row = math.floor(u * width), math.floor(v * height)
+            local stored = topFirst and row or height - 1 - row
+            local at = start + (stored * width + col) * 4
+            return 0.0722 * data:byte(at) + 0.7152 * data:byte(at + 1) + 0.2126 * data:byte(at + 2)
+        end
+        local l, t, r, b = L.sideX - 6, 86, L.sideX + L.sideW + 6, 498
+        -- The panel's nine pieces: corners of 32 texels at the trays' scale.
+        local c = 32 / 256
+        local cx, cy = 32 * 154 / 256, 32 * 108 / 128
+        local function U(x)
+            if x < l + cx then return (x - l) / cx * c end
+            if x > r - cx then return 1 - (r - x) / cx * c end
+            return c + (x - l - cx) / (r - l - 2 * cx) * (1 - 2 * c)
+        end
+        local function V(y)
+            if y < t + cy then return 0.25 + (y - t) / cy * c end
+            if y > b - cy then return 0.75 - (b - y) / cy * c end
+            return 0.25 + c + (y - t - cy) / (b - t - 2 * cy) * (0.5 - 2 * c)
+        end
+        local field, band = Lum(0.5, 0.5), Lum(0.5, 0.25 + 12 / 256)
+        for _, point in ipairs({ { (inner.left + inner.right) / 2, inner.top }, { (inner.left + inner.right) / 2, inner.bottom },
+            { inner.left, 300 }, { inner.right, 300 } }) do
+            local lum = Lum(U(point[1]), V(point[2]))
+            if math.abs(lum - field) > math.abs(lum - band) then
+                problems[#problems + 1] = string.format("%s: the panel's inside at (%d, %d) is on the frame", surface, point[1], point[2])
+            end
+        end
+    end
+    local function Inspect(where)
+        local boxes = {}
+        local function Add(name, region)
+            if not a:Visible(region) or (region.kind == "FontString" and (region.text or "") == "") then return end
+            local l, t, r, b = BoardRect(region, board)
+            boxes[#boxes + 1] = { name = name, l = l, t = t, r = r, b = b }
+            if l < frame[1] or r > frame[3] or t < frame[2] or b > frame[4] then
+                problems[#problems + 1] = string.format("%s: %s leaves the panel (%.0f,%.0f,%.0f,%.0f)", where, name, l, t, r, b)
+            end
+        end
+        Add("title", panel.title)
+        Add("header", panel.header)
+        Add("left arrow", panel.left)
+        Add("right arrow", panel.right)
+        for index, row in ipairs(panel.rows) do
+            Add("row " .. index .. " number", row.number)
+            Add("row " .. index .. " check", row.check)
+            Add("row " .. index .. " name", row.name)
+        end
+        Add("task", panel.task)
+        Add("step", panel.step)
+        for index, dot in ipairs(panel.dots) do Add("dot " .. index, dot) end
+        for _, key in ipairs({ "hint", "restart", "again" }) do
+            local button = panel[key]
+            Add(key, button)
+            if a:Visible(button) and Measure(button.label) > button.w - 8 then
+                problems[#problems + 1] = where .. ": " .. key .. "'s label doesn't fit"
+            end
+        end
+        for i = 1, #boxes do
+            for j = i + 1, #boxes do
+                local p, q = boxes[i], boxes[j]
+                if p.l < q.r + 2 and q.l < p.r + 2 and p.t < q.b and q.t < p.b then
+                    problems[#problems + 1] = where .. ": " .. p.name .. " touches " .. q.name
+                end
+            end
+        end
+    end
+    local list = a.ns.chessLessons.list
+    for index = 1, #list + 1 do
+        a.ns.charDB.chessSchool.done = {}
+        for before = 1, index - 1 do a.ns.charDB.chessSchool.done[(list[before] or {}).id or "graduation"] = true end
+        school.mode, school.lessonIndex, school.browse, school.finished = "lesson", index, nil, false
+        school.steps = a.ns.chessTeacher.Steps(index > #list and a.ns.chessLessons.graduation or list[index])
+        for step = 1, #school.steps do
+            school.stepIndex = step
+            school:PaintPanel()
+            Inspect("lesson " .. index .. " step " .. step)
+        end
+        school.finished = true
+        school:PaintPanel()
+        Inspect("lesson " .. index .. " done")
+    end
+    for part = 1, 4 do
+        school.browse = part
+        school:PaintPanel()
+        Inspect("part " .. part)
+    end
+    for _, extra in ipairs({ false, true }) do
+        school:OpenPuzzle(extra)
+        school:PaintPanel()
+        Inspect("puzzle")
+        school.finished = true
+        school:PaintPanel()
+        Inspect("puzzle solved")
+    end
+    -- The plaques: names centred beside the medals, inside the plaque.
+    for place, plaque in pairs(panel.plaques) do
+        local y = place == "top" and 30 or 510
+        local ml, mt, mr, mb = BoardRect(plaque.medal, board)
+        for _, key in ipairs({ "title", "name" }) do
+            local text = plaque[key]
+            if a:Visible(text) and (text.text or "") ~= "" then
+                local l, t, r, b = BoardRect(text, board)
+                if l < mr + 4 or r > L.sideX + L.sideW + 2 or t < y - 2 or b > y + 46 then
+                    problems[#problems + 1] = string.format("%s plaque: %s sits outside its room (%.0f,%.0f,%.0f,%.0f)", place, key, l, t, r, b)
+                end
+            end
+        end
+    end
+    local top = panel.plaques.top
+    local _, tt = BoardRect(top.title, board)
+    local _, _, _, nb = BoardRect(top.name, board)
+    Check(math.abs((tt + nb) / 2 - 52) <= 2, "Kibitz's name and title aren't centred on his plaque: " .. (tt + nb) / 2)
+    Check(#problems == 0, #problems .. " problems:\n      " .. table.concat(problems, "\n      ", 1, math.min(#problems, 12)))
 end)
 
 Test("chess: Modern and Classic switch in place, and the board's choices follow the room", function()
@@ -3216,15 +4350,16 @@ Test("chess: Modern and Classic switch in place, and the board's choices follow 
         "back to Modern")
     a.ns.SetGameOption("chess", "room", "felden")
     Run(0.1)
-    Check(board.surfaceKey == "slate" and board.setKey == "fantasy" and board.frame.grid[1].shown,
-        "the fel den's board, with the Fantasy pieces kept")
-    a.ns.SetGameOption("chess", "set", "room")
-    Run(0.1)
-    Check(board.setKey == "crystal", "Match the room doesn't bring the fel den's set")
+    Check(board.surfaceKey == "slate" and board.setKey == "crystal" and board.frame.grid[1].shown,
+        "the fel den's board and set, matched to the room")
     a.ns.SetGameOption("chess", "set", "fantasy")
     Run(0.1)
     Check(Cell(a, "e1").model.texture:find("fantasy%-white%-king$") and Cell(a, "e8").model.texture:find("fantasy%-black%-king$"),
         "the Fantasy set")
+    a.ns.SetGameOption("chess", "room", "lounge")
+    Run(0.1)
+    Check(board.setKey == "fantasy", "a chosen set didn't stay when the room changed")
+    a.ns.SetGameOption("chess", "room", "felden")
     a.ns.SetGameOption("chess", "surface", "marble")
     Run(0.1)
     Check(Cell(a, "e2").back.texture:find("board%-marble$") and not board.frame.grid[1].shown, "a chosen board")
@@ -3233,7 +4368,7 @@ Test("chess: Modern and Classic switch in place, and the board's choices follow 
     Run(0.1)
     Check(board.room.key == "terrace" and board.surfaceKey == "starlight"
         and a.ns.games.chess.ChosenBoard().squares:find("board%-starlight$"),
-        "an unknown saved room didn't fall back to Arcane, here and in the lobby's copy")
+        "an unknown saved room didn't fall back to Celestial, here and in the lobby's copy")
 end)
 
 Test("debug chatfill: the table chats in your own log only", function()
@@ -3860,7 +4995,7 @@ Test("darts: chalkboard scores, finishes, rooms and boards", function()
         and board.room.wall.texture:find("room%-stone$"), "the fel den isn't the default")
     a.ns.SetGameOption("darts", "room", "gone")
     Run(0.1)
-    Check(board.cabinet.texture:find("cabinet%-felden$"), "an unknown saved room didn't fall back to the Fel Den")
+    Check(board.cabinet.texture:find("cabinet%-felden$"), "an unknown saved room didn't fall back to Eldritch")
     a.ns.SetGameOption("darts", "room", "lounge")
     Run(0.1)
     Check(board.face.texture:find("board%-mali$") and board.cabinet.texture:find("cabinet%-lounge$")
@@ -4666,7 +5801,7 @@ Test("conjure: a room of made-up tables and players, on your screen only", funct
     local before = #a.sent
     a:Slash("debug conjure")
     Run(1)
-    Check(#Conjured(a) == 7, "conjured tables: " .. #Conjured(a))
+    Check(#Conjured(a) == 8, "conjured tables: " .. #Conjured(a))
     for name in pairs(a.ns.peers) do
         if a.ns.ConjuredAs(name) then Check(a.ns.peers[name].class, name .. " has no class") end
     end
@@ -4691,8 +5826,8 @@ Test("conjure: a room of made-up tables and players, on your screen only", funct
     Check(not a.ns.tables.Watch(holdem.id), "watched a conjured table")
     Check(not a.ns.tables.Invite(holdem.host), "invited a conjured player")
     Run(200)
-    Check(#Conjured(a) == 7, "conjured tables expired")
-    Check(#Conjured(a) == 7 and a.ns.IsOnline(holdem.host), "a conjured host went offline")
+    Check(#Conjured(a) == 8, "conjured tables expired")
+    Check(#Conjured(a) == 8 and a.ns.IsOnline(holdem.host), "a conjured host went offline")
     for _, message in ipairs(SentSince(a, before)) do
         Check(not message.text:find("conjured"), "a conjured table was sent: " .. message.text)
         Check(not (message.target and a.ns.ConjuredAs(message.target)), "whispered a conjured player: " .. message.target)
@@ -4754,12 +5889,12 @@ Test("lobby room: the wheel scrolls a row of tables at a time", function()
     a.ns.lobbyWindow.scripts.OnMouseWheel(a.ns.lobbyWindow, -1)
     local after
     count, after = Shown()
-    Check(count == 4, "one row down should show rows two and three, got " .. count)
+    Check(count == 5, "one row down should show rows two and three, got " .. count)
     local fresh = 0
     for id in pairs(after) do if not before[id] then fresh = fresh + 1 end end
-    Check(fresh == 1, "scrolling should bring in the seventh table")
+    Check(fresh == 2, "scrolling should bring in the seventh and eighth tables")
     a.ns.lobbyWindow.scripts.OnMouseWheel(a.ns.lobbyWindow, -1)
-    Check(Shown() == 4, "scrolled past the end")
+    Check(Shown() == 5, "scrolled past the end")
     a.ns.lobbyWindow.scripts.OnMouseWheel(a.ns.lobbyWindow, 1)
     Check(Shown() == 6, "didn't scroll back")
 end)
@@ -5237,7 +6372,7 @@ Test("the New table list: each kind of game under its heading with its icon, dra
         return table.concat(out, ",")
     end
     dialog.game:Click()
-    Check(Labels() == "Card games,31,Hearts,Hold'em,Spades,Board games,Chess,Pub games,Billiards,Darts",
+    Check(Labels() == "Card games,31,Hearts,Hold'em,Spades,Board games,Chess,Pub games,Billiards,Darts,Shuffleboard",
         "the list isn't three headings with their games: " .. Labels())
     local menu
     for _, row in ipairs(Rows()) do
@@ -5249,7 +6384,7 @@ Test("the New table list: each kind of game under its heading with its icon, dra
         end
         menu = row.parent.parent.parent
     end
-    Check(#Rows() * 27 + 8 <= 280, "the list needs a scrollbar")
+    Check(#Rows() * 27 + 8 <= dialog.game.maxHeight, "the list needs a scrollbar")
     a.ns.ui.Front(a.ns.lobbyWindow)
     a.ns.ui.Front(dialog)
     Check(menu:GetFrameStrata() == "FULLSCREEN_DIALOG", "bringing the dialog forward pulled the menu under it")
@@ -5318,7 +6453,7 @@ Test("holdem: a /reload mid-hand brings back the table and your cards", function
     Check(a2:Text("wins") or a2:Text("You win"), "no winner line")
 end)
 
-Test("holdem: deck and surface options repaint the table", function()
+Test("holdem: the room, table and deck options repaint the table", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
@@ -5332,16 +6467,23 @@ Test("holdem: deck and surface options repaint the table", function()
             end
         end
     end
-    Check(Uses("chips%-classic$") and Uses("felt%-green$") and Uses("room%-damask$"), "the Card Room deck isn't the default")
-    a.ns.SetGameOption("holdem", "deck", "tavern")
+    Check(Uses("chips%-classic$") and Uses("felt%-green$") and Uses("room%-damask$"), "the Card Room isn't the default")
+    a.ns.SetGameOption("holdem", "room", "tavern")
     Run(0.3)
-    Check(Uses("chips%-tavern$") and Uses("goblin$") and not Uses("chips%-classic$"), "the tavern deck didn't paint")
+    Check(Uses("chips%-tavern$") and Uses("ebony$") and Uses("room%-planks$") and not Uses("chips%-classic$"),
+        "the Tavern's table and deck didn't follow the room")
     a.ns.SetGameOption("holdem", "deck", "mali")
     Run(0.5)
-    Check(Uses("chips%-mali$") and not Uses("chips%-classic$") and Uses("felt%-violet$"), "Mali deck didn't repaint")
-    a.ns.SetGameOption("holdem", "felt", "oak")
+    Check(Uses("chips%-mali$") and not Uses("chips%-tavern$") and Uses("ebony$") and not Uses("lounge%-velvet$"),
+        "a picked deck should change the cards and chips, not the table")
+    a.ns.SetGameOption("holdem", "table", "mali")
     Run(0.5)
-    Check(Uses("surfaces\\oak$") and not Uses("felt%-violet$"), "the surface didn't change")
+    Check(Uses("lounge%-velvet$") and Uses("rail%-mali$") and Uses("room%-planks$") and Uses("chips%-mali$"),
+        "the Lounge's table didn't go in the Tavern")
+    a.ns.SetGameOption("holdem", "table", "felt-violet")
+    Run(0.5)
+    Check(Uses("felt%-violet$") and not Uses("lounge%-velvet$") and not Uses("rail%-mali$") and Uses("cards\\rail$"),
+        "a plain felt should go on the room's own table")
     local shown = 0
     for pos = 0, 5 do
         if board.seats[pos].plate.shown then shown = shown + 1 end
@@ -5958,31 +7100,34 @@ local function RoomUses(client, pattern)
     end
 end
 
-Test("Arcane is one name for one theme, each game starts in its own room, and darts starts on Cricket", function()
+Test("Celestial is one name for one theme, each game starts in its own room, and darts starts on Cricket", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
     local cards = a.ns.cards
     local named = {}
     for _, entry in ipairs(cards.DeckChoices()) do named[entry[1]] = entry[2] end
-    Check(named.frost == "Arcane", "the deck isn't called Arcane: " .. tostring(named.frost))
+    Check(named.frost == "Celestial", "the deck isn't called Celestial: " .. tostring(named.frost))
     for _, entry in ipairs(cards.RoomList()) do
-        if entry[1] == "terrace" then Check(entry[2] == "Arcane", "the room isn't called Arcane: " .. entry[2]) end
+        if entry[1] == "terrace" then Check(entry[2] == "Celestial", "the room isn't called Celestial: " .. entry[2]) end
         Check(not entry[2]:find("terrace"), "a room still says terrace")
     end
-    local rooms = { chess = "terrace", darts = "felden", billiards = "cardroom" }
+    local rooms = { chess = "terrace", darts = "felden", billiards = "cardroom", shuffleboard = "lounge" }
     for id, room in pairs(rooms) do
         Check(a.ns.GameOption(id, "room") == room, id .. " doesn't start in its room: " .. tostring(a.ns.GameOption(id, "room")))
     end
-    local decks = { holdem = "classic", spades = "tavern", hearts = "frost", thirtyone = "classic" }
-    for id, deck in pairs(decks) do
-        Check(a.ns.GameOption(id, "deck") == deck and a.ns.GameOption(id, "room") == "deck"
-            and a.ns.GameOption(id, "felt") == "deck", id .. " doesn't start on its own deck, with room and felt to match")
+    local cardRooms = { holdem = "cardroom", spades = "tavern", hearts = "terrace", thirtyone = "cardroom" }
+    for id, room in pairs(cardRooms) do
+        local options = a.ns.games[id].options
+        Check(options[1].key == "room" and options[2].key == "table" and options[3].key == "deck",
+            id .. " doesn't ask for the room first, then the table and the deck")
+        Check(a.ns.GameOption(id, "room") == room and a.ns.GameOption(id, "table") == "room"
+            and a.ns.GameOption(id, "deck") == "room", id .. " doesn't start in its room, with the table and deck to match")
     end
-    Check(a.ns.GameOption("chess", "set") == "fantasy" and a.ns.GameOption("chess", "surface") == "room",
-        "chess doesn't start with the Fantasy set on the room's board")
-    Check(a.ns.GameOption("billiards", "balls") == "vintage" and a.ns.GameOption("billiards", "deck") == "room",
-        "billiards doesn't start with Vintage balls on the room's table")
+    Check(a.ns.GameOption("chess", "set") == "room" and a.ns.GameOption("chess", "surface") == "room",
+        "chess doesn't start with the room's set on the room's board")
+    Check(a.ns.GameOption("billiards", "balls") == "table" and a.ns.GameOption("billiards", "deck") == "room",
+        "billiards doesn't start with the table's balls on the room's table")
     Check(a.ns.LobbyRoomKey() == "lounge", "the lobby doesn't start in the Lounge")
     Check(a.ns.GameMode("darts") == "cricket" and a.ns.GameMode("darts", "501") == "501", "darts doesn't default to Cricket")
     Check(a.ns.GameMode("holdem") == "cash", "a game without a default mode lost its first one")
@@ -5991,40 +7136,48 @@ Test("Arcane is one name for one theme, each game starts in its own room, and da
     a.ns.tables.CreatePractice("darts", "easy")
     Run(1)
     Check(a.ns.tables.Mine().mode == "cricket", "a new darts table isn't Cricket")
-    Check(RoomUses(a, "board%-arcane$"), "the Arcane room doesn't hang the Arcane dartboard")
+    Check(RoomUses(a, "board%-arcane$"), "the Celestial room doesn't hang the Celestial dartboard")
     a.ns.tables.Leave()
     Run(1)
     a.ns.SetGameOption("chess", "room", "terrace")
     a.ns.tables.CreatePractice("chess", "easy")
     Run(1)
-    Check(RoomUses(a, "board%-starlight$"), "the Arcane room doesn't lay the starlight board")
+    Check(RoomUses(a, "board%-starlight$"), "the Celestial room doesn't lay the starlight board")
 end)
 
-Test("holdem: each deck has its room, the felt is masked, and Plain brings back the old look", function()
+Test("holdem: each room brings its own table and deck, the felt is masked, and Plain brings back the old look", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
     a.ns.tables.CreatePractice("holdem", "normal", "cash", nil, 2)
     Run(1)
     local board = HBoard(a)
-    local rooms = { classic = "room%-damask$", mali = "room%-tufted$", tavern = "room%-planks$", fel = "room%-stone$",
-        frost = "room%-sky$" }
-    for deck, pattern in pairs(rooms) do
-        a.ns.SetGameOption("holdem", "deck", deck)
+    local rooms = { cardroom = { "classic", "room%-damask$" }, lounge = { "mali", "room%-tufted$" },
+        tavern = { "tavern", "room%-planks$" }, felden = { "fel", "room%-stone$" }, terrace = { "frost", "room%-sky$" } }
+    for room, own in pairs(rooms) do
+        local deck, pattern = own[1], own[2]
+        a.ns.SetGameOption("holdem", "room", room)
         Run(0.3)
-        Check(board.room.shown and RoomUses(a, pattern), deck .. " didn't get its room")
-        Check(not board.felt.surround[1].shown and not board.maliFill.shown, deck .. ": the old corners still show")
+        Check(board.room.shown and RoomUses(a, pattern), room .. " didn't show")
+        Check(RoomUses(a, "chips%-" .. deck .. "$"), room .. " didn't bring its own deck")
+        Check(not board.felt.surround[1].shown and not board.maliFill.shown, room .. ": the old corners still show")
         Check(board.felt.felt.masks and board.felt.felt.masks[1] == board.felt.mask, "the felt isn't masked")
-        Check(board.felt.print.shown and board.felt.print.vertex[4] == 0.2, deck .. ": the print isn't there")
-        if deck == "frost" then Check(RoomUses(a, "room%-stars$"), "the Arcane room has no stars") end
+        Check(board.felt.print.shown and board.felt.print.vertex[4] == (a.ns.cards.Deck(deck).printAlpha or 0.2),
+            room .. ": its table's print isn't there")
+        if room == "terrace" then Check(RoomUses(a, "room%-stars$"), "the Celestial room has no stars") end
     end
-    a.ns.SetGameOption("holdem", "deck", "mali")
     a.ns.SetGameOption("holdem", "room", "tavern")
+    a.ns.SetGameOption("holdem", "deck", "mali")
+    a.ns.SetGameOption("holdem", "table", "fel")
     Run(0.3)
-    Check(RoomUses(a, "room%-planks$") and not RoomUses(a, "room%-tufted$"), "the room choice didn't win over the deck")
+    Check(RoomUses(a, "room%-planks$") and not RoomUses(a, "room%-tufted$") and RoomUses(a, "felstone$")
+        and RoomUses(a, "chips%-mali$"), "a picked table and deck didn't go in the room")
+    a.ns.SetGameOption("holdem", "table", "room")
+    a.ns.SetGameOption("holdem", "deck", "room")
     a.ns.SetGameOption("holdem", "room", "plain")
     Run(0.3)
     Check(not board.room.shown and board.felt.surround[1].shown and board.maliFill.shown, "Plain didn't bring back the old look")
+    Check(RoomUses(a, "felt%-green$") and RoomUses(a, "chips%-classic$"), "with no room, the table and deck aren't the Card Room's")
     a.ns.SetGameOption("holdem", "room", "lounge")
     Run(0.3)
     local glow = board.room.oval
@@ -6152,7 +7305,7 @@ Test("themes: the five rooms go by the same names in every game's lists", functi
     local a = Client("Mali Gnosis")
     a:Login()
     Run(3)
-    local NAMES = { "Card Room", "Lounge", "Tavern", "Fel Den", "Arcane" }
+    local NAMES = { "Card Room", "Lounge", "Tavern", "Eldritch", "Celestial" }
     local cards = a.ns.cards
     local function Names(list, from)
         local out = {}
@@ -6168,8 +7321,9 @@ Test("themes: the five rooms go by the same names in every game's lists", functi
             if option.key == key then return option.choices end
         end
     end
-    -- Each room's own felt, chess board and dartboard come first, in room order, named for the room.
-    for _, list in ipairs({ { "holdem", "felt" }, { "chess", "surface" }, { "darts", "board" } }) do
+    -- Each room's own table, deck, chess board and dartboard come first, in room order, named for the room.
+    for _, list in ipairs({ { "holdem", "table" }, { "holdem", "deck" }, { "spades", "table" }, { "spades", "deck" },
+        { "chess", "surface" }, { "darts", "board" } }) do
         local choices = Option(list[1], list[2])
         Check(choices, list[1] .. " has no " .. list[2] .. " option")
         for i, name in ipairs(NAMES) do
@@ -6412,6 +7566,72 @@ Test("holdem: every room's lights stay inside the room", function()
     room:Apply("lounge")
     local p1, p2 = room.oval.points[1], room.oval.points[2]
     Check(p1[4] >= 0 and -p1[5] >= 0 and p2[4] <= w + 0.01 and -p2[5] <= h + 0.01, "the oval's glow spills out of a tight room")
+end)
+
+Test("cards: the room comes first, the table and deck follow it, old picks fall back, and the lobby's table follows", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    local cards = a.ns.cards
+    local function Chosen(id)
+        local room, look, felt, deck = cards.Chosen(id)
+        return table.concat({ tostring(room), tostring(look), tostring(felt), tostring(deck) }, " ")
+    end
+    Check(Chosen("hearts") == "terrace frost starfield frost", "Hearts doesn't start in Celestial: " .. Chosen("hearts"))
+    -- An old "Match the deck" room, or a room that's gone, falls back to the game's own.
+    a.ns.SetGameOption("spades", "room", "deck")
+    Check(Chosen("spades") == "tavern tavern ebony tavern", "an old room didn't fall back: " .. Chosen("spades"))
+    a.ns.SetGameOption("spades", "room", "gone")
+    Check(Chosen("spades") == "tavern tavern ebony tavern", "a missing room didn't fall back: " .. Chosen("spades"))
+    a.ns.SetGameOption("spades", "room", "plain")
+    Check(Chosen("spades") == "plain classic felt-green classic", "Plain doesn't match the Card Room: " .. Chosen("spades"))
+    -- A plain felt keeps the room's own table; anything else that isn't a table matches the room.
+    a.ns.SetGameOption("spades", "room", "lounge")
+    a.ns.SetGameOption("spades", "table", "felt-crimson")
+    Check(Chosen("spades") == "lounge mali felt-crimson mali", "a plain felt lost the Lounge's table: " .. Chosen("spades"))
+    for _, stale in ipairs({ "ebony", "deck", "gone" }) do
+        a.ns.SetGameOption("spades", "table", stale)
+        a.ns.SetGameOption("spades", "deck", stale)
+        Check(Chosen("spades") == "lounge mali lounge-velvet mali", stale .. " should match the room: " .. Chosen("spades"))
+    end
+    local tables = {}
+    for _, choice in ipairs(cards.TableChoices()) do tables[#tables + 1] = choice[1] end
+    Check(table.concat(tables, ",") == "room,classic,mali,tavern,fel,frost,felt-violet,felt-crimson,felt-blue",
+        "the tables aren't Match the room, the five rooms' and the plain felts: " .. table.concat(tables, ","))
+    local rooms = {}
+    for _, choice in ipairs(cards.RoomChoices()) do rooms[#rooms + 1] = choice[1] end
+    Check(table.concat(rooms, ",") == "cardroom,lounge,tavern,felden,terrace,plain", "rooms: " .. table.concat(rooms, ","))
+
+    -- At the table: the Lounge's table and a Celestial deck on it.
+    a.ns.SetGameOption("spades", "table", "room")
+    a.ns.SetGameOption("spades", "deck", "frost")
+    a.ns.tables.CreatePractice("spades", "normal", "solo", nil, 1)
+    Run(2)
+    local board = a.env.MaliGuildGamesGamespades.board
+    Check(RoomUses(a, "room%-tufted$") and RoomUses(a, "rail%-mali$") and RoomUses(a, "lounge%-velvet$"),
+        "Spades isn't at the Lounge's table")
+    local dealt = 0
+    for _, card in ipairs(board.hand) do
+        if card:IsShown() then
+            dealt = dealt + 1
+            Check(card.deckKey == "frost", "a card in your hand isn't from the Celestial deck: " .. tostring(card.deckKey))
+        end
+    end
+    Check(dealt > 0, "no cards in your hand")
+    a.ns.SetGameOption("spades", "table", "tavern")
+    Run(0.3)
+    Check(RoomUses(a, "room%-tufted$") and RoomUses(a, "ebony$") and not RoomUses(a, "rail%-mali$"),
+        "the Tavern's table didn't go in the Lounge")
+
+    -- The lobby draws the same table.
+    local mini = a.ns.lobbyRoom.Build("cards", a.env.UIParent)
+    mini:Paint({ game = "spades" })
+    Check(mini.felt.rail[1].art == "rail" and tostring(mini.felt.felt.texture):find("ebony$"),
+        "the lobby's little table isn't the Tavern's")
+    a.ns.SetGameOption("spades", "table", "room")
+    mini:Paint({ game = "spades" })
+    Check(mini.felt.rail[1].art == "rail-mali" and tostring(mini.felt.felt.texture):find("lounge%-velvet$"),
+        "the lobby's little table didn't go back to the Lounge's")
 end)
 
 Test("holdem: without masks the table keeps the old look and no room", function()
@@ -7810,7 +9030,7 @@ Test("voices at a guild table: hello on sitting down, none after a /reload, one 
     local P = a.ns.games.billiards
     local turn = P.Turn(a.ns.match.Current().state)
     local waiting = turn == 1 and "8/1" or "1/0"
-    Run(45)
+    Run(75)
     Check(Heard(a) == "", "a yawn before the clock got to ten seconds: " .. Heard(a))
     Run(8)
     Check(Heard(a) == "yawn" .. waiting and Heard(b2) == "yawn" .. waiting,
@@ -8354,6 +9574,10 @@ Test("billiards: bank, combo and kick shots get a shout, fouls don't, and a brea
         { keep = true }, { rackWinner = 1 })
     Check(#headlines == 1 and headlines[1].text == "Wins the rack!" and both:find("Combo!"),
         "a combo that won the rack didn't keep the win over the table and the shout by the plate: " .. both)
+    state.result = { winner = 1, reason = "race" }
+    local final = Shot(1, { first = 9, hits = { { 10, 0, 9, 500 } }, pockets = { { 60, 9, 2 } } }, { keep = true }, { rackWinner = 1 })
+    Check(headlines[1] and headlines[1].text == "Wins the match!", "the last rack didn't say it won the match: " .. final)
+    state.result = nil
     local row9 = board.row[9]
     Check(row9.flashAt, "the 9 didn't flash as it dropped")
     row9.flashAt = nil
@@ -8761,11 +9985,16 @@ Test("billiards: room first, the table matches it, ball sets change only the mat
         "options out of order: " .. table.concat(keys, ","))
     Check(P.options[4].default == "table" and P.options[4].choices[1][2] == "Match the table", "the cue doesn't match the table by default")
     Check(board.next.label.text == "Highlight targets", "the highlight button reads " .. tostring(board.next.label.text))
-    Check(P.options[1].default == "cardroom" and P.options[2].default == "room" and P.options[3].default == "vintage",
-        "the defaults aren't Card Room, Match the room and Vintage")
+    Check(P.options[1].default == "cardroom" and P.options[2].default == "room" and P.options[3].default == "table",
+        "the defaults aren't Card Room, Match the room and Match the table")
     Check(P.options[2].choices[1][1] == "room" and P.options[2].choices[1][2] == "Match the room", "no Match the room")
+    local tables = {}
+    for _, choice in ipairs(P.options[2].choices) do tables[#tables + 1] = choice[1] end
+    Check(table.concat(tables, ",") == "room,classic,mali,tavern,fel,frost,green,violet,crimson,moss,ice",
+        "tables: " .. table.concat(tables, ","))
+    Check(P.options[3].choices[1][1] == "table" and P.options[3].choices[1][2] == "Match the table", "no Match the table for balls")
     local sets = {}
-    for _, choice in ipairs(P.options[3].choices) do sets[#sets + 1] = choice[1] end
+    for i = 2, #P.options[3].choices do sets[#sets + 1] = P.options[3].choices[i][1] end
     Check(table.concat(sets, ",") == "standard,glass,pearl,vintage,neon", "ball sets: " .. table.concat(sets, ","))
     local function Set(key, value)
         a.ns.SetGameOption("billiards", key, value)
@@ -8792,14 +10021,44 @@ Test("billiards: room first, the table matches it, ball sets change only the mat
     Check(Cue():find("cue%-fel$"), "the chosen cue went back to the table's when the room changed")
     Set("cue", "table")
     Check(Cue():find("cue%-frost$"), "Match the table didn't bring the table's cue back")
+    -- Match the table brings each table's own balls.
+    for room, set in pairs({ cardroom = "standard", lounge = "neon", tavern = "vintage", felden = "glass", terrace = "neon" }) do
+        Set("room", room)
+        Check(board.ballSetShown == set, room .. "'s table didn't bring its balls: " .. tostring(board.ballSetShown))
+    end
     Set("room", "tavern")
     local rail = board.tinted.rail[1]
     Check(#board.tinted.rail >= 4 + 2 + 8 and #board.tinted.diamond == 18 and #board.tinted.glow > 0, "table pieces missing")
-    local before = { rail:GetVertexColor() }
+    -- The rooms' own tables have rails of their own, drawn with their corners; the
+    -- first tables tint the shared wood and show its caps.
+    local function Rails(pattern)
+        for _, texture in ipairs(board.tinted.rail) do
+            if not tostring(texture.texture):find(pattern) then return false end
+        end
+        for _, texture in ipairs(board.tinted.diamond) do
+            if not tostring(texture.texture):find(pattern) then return false end
+        end
+        return true
+    end
+    Check(Rails("table\\oak\\") and not board.tinted.caps[1]:IsShown() and select(2, rail:GetVertexColor()) == 1,
+        "the Tavern's table doesn't have its oak rails")
     Set("room", "felden")
-    local after = { rail:GetVertexColor() }
-    Check(before[1] ~= after[1] or before[2] ~= after[2], "the rail pieces didn't take the table's colour")
-    Check(board.tinted.glow[1]:IsShown(), "the fel table lost its glow")
+    Check(Rails("table\\obsidian\\") and board.tinted.glow[1]:IsShown(), "the Eldritch table lost its rails or its glow")
+    local gem = board.tinted.diamond[1]
+    local r, g, b = gem:GetVertexColor()
+    Check(gem:GetWidth() > 15 and gem.blend == "ADD" and b == 1 and r > g, "the Eldritch sights aren't big purple gems")
+    Set("deck", "crimson")
+    Check(gem:GetWidth() < 10 and gem.blend == "BLEND", "Crimson's sights kept the gems' size")
+    Check(Rails("table\\[a-z%-]+$") and board.tinted.caps[1]:IsShown() and select(2, rail:GetVertexColor()) < 1,
+        "Crimson didn't go back to the tinted wood and its caps")
+    for _, texture in ipairs(board.tinted.rail) do
+        if texture.uv then
+            Check(table.concat(texture.coords or {}, ",") == table.concat(texture.uv, ","),
+                "a strip lost its place in the grain when its picture changed")
+        end
+    end
+    Check(board.ballSetShown == "vintage", "Crimson didn't bring the Tavern's balls")
+    Set("deck", "room")
     Set("room", "tavern")
     Check(not board.tinted.glow[1]:IsShown(), "the glow showed on a table that has none")
     local ball3, ball11 = board.balls[3], board.balls[11]
@@ -9111,6 +10370,219 @@ Test("resigning a game that plays on: practice ends it, and out at a guild table
     Check(not mali.ns.match.Current().result, "Ithras leaving ended the game")
 end)
 
+local function Finale(client, id)
+    local window = client.env["MaliGuildGamesGame" .. id]
+    return window, window and window.plaque, window and window.fx
+end
+
+local function Shown(fx)
+    local n = 0
+    for i = 1, fx.count or 0 do
+        if fx.pieces[i]:IsShown() then n = n + 1 end
+    end
+    return n
+end
+
+local function LastSound(client)
+    local list = client.soundFiles or {}
+    return list[#list] and list[#list].path or ""
+end
+
+Test("finale: a plaque with the result and what's next, confetti and a fanfare for the winner, a quiet loss", function()
+    local a, b, id = Game()
+    local d = Client("Lyra Fenwick")
+    d:Login()
+    Run(6)
+    Check(d.ns.tables.Watch(id), "d couldn't watch")
+    Run(3)
+    b.env.UnitFactionGroup = function() return "Horde" end
+    a.soundFiles, b.soundFiles, d.soundFiles = {}, {}, {}
+    b.ns.match.Resign()
+    Run(1)
+    local window, plaque = Finale(a, "chess")
+    Check(not (plaque and plaque:IsShown()), "the plaque didn't wait for the last move to be seen")
+    Run(1)
+    window, plaque = Finale(a, "chess")
+    local fx = window.fx
+    Check(plaque and a:Visible(plaque) and plaque.title.text == "You win!" and plaque.line.text == "Ithras resigned",
+        "winner's plaque: " .. tostring(plaque and plaque.title.text) .. " / " .. tostring(plaque and plaque.line.text))
+    Check(Above(plaque, window.board), "the plaque isn't over the board")
+    Check(plaque.left:IsShown() and plaque.left:GetText() == "Rematch" and plaque.left:IsEnabled()
+        and plaque.right:GetText() == "Close table", "the host's buttons: " .. plaque.left:GetText() .. ", " .. plaque.right:GetText())
+    Check(fx and a:Visible(fx) and fx.win and fx.count >= 300 and fx.rays:IsShown() and fx.stars > 0, "no celebration for the winner")
+    Check(LastSound(a):find("result\\win%-brass%.ogg$"), "the winner's fanfare: " .. LastSound(a))
+    Run(0.4)
+    local moving = Shown(fx)
+    Check(moving > 100, "confetti isn't flying: " .. moving)
+    local first = fx.pieces[1]
+    local function At(piece) local last = piece.points and piece.points[#piece.points] return last and last[5] end
+    local y1 = At(first)
+    Run(0.2)
+    local y2 = At(first)
+    Check(y1 and y2 and y1 ~= y2, "a piece of confetti didn't move")
+
+    local bw, bp = Finale(b, "chess")
+    Check(bp and b:Visible(bp) and bp.title.text == "Mali wins" and bp.line.text == "You resigned",
+        "loser's plaque: " .. tostring(bp and bp.title.text) .. " / " .. tostring(bp and bp.line.text))
+    Check(bp.left:GetText() == "Ask for rematch" and bp.right:GetText() == "Leave table", "the guest's buttons")
+    Check(bw.fx and not bw.fx.win and bw.fx.count == 26 and bw.fx.dim:IsShown() and not bw.fx.rays:IsShown(),
+        "the loss wasn't the quiet version")
+    Check(LastSound(b):find("result\\lose%-drums%.ogg$"), "the other side's loss sound: " .. LastSound(b))
+
+    local dw, dp = Finale(d, "chess")
+    Check(dp and d:Visible(dp) and dp.title.text == "Mali wins" and not dp.left:IsShown()
+        and dp.right:GetText() == "Stop watching", "the watcher's plaque")
+    Check(not (dw.fx and d:Visible(dw.fx)) and #d.soundFiles == 0, "a watcher got the celebration")
+
+    bp.close.scripts.OnClick(bp.close)
+    b.ns.RefreshGame()
+    Check(not b:Visible(bp), "the x didn't put the plaque away")
+
+    a.ns.finale.Refresh(window, a.ns.tables.Mine(), a.ns.match.Current(), true)
+    Check(not a:Visible(plaque), "the plaque didn't step aside for a replay")
+    local start = fx.start
+    a.ns.finale.Refresh(window, a.ns.tables.Mine(), a.ns.match.Current(), false)
+    Check(a:Visible(plaque) and fx.start == start, "after a replay the plaque didn't come back, or celebrated again")
+
+    Run(5)
+    Check(not a:Visible(fx) and fx.scripts.OnUpdate == nil and Shown(fx) == 0, "the effects didn't stop")
+    Check(a:Visible(plaque), "the plaque went away with the confetti")
+
+    plaque.left.scripts.OnClick(plaque.left)
+    Run(4)
+    Check(a.ns.match.Current() and not a.ns.match.Current().result and not a:Visible(plaque), "the rematch didn't clear the plaque")
+    a.ns.db.gameSounds = false
+    a.soundFiles = {}
+    b.ns.match.Resign()
+    Run(3)
+    Check(a:Visible(plaque) and plaque.title.text == "You win!" and #a.soundFiles == 0, "a fanfare played with game sounds off")
+end)
+
+Test("finale: the glow's ring sits on the plaque's edge all the way round", function()
+    local a, b = Game()
+    b.ns.match.Resign()
+    Run(3)
+    local _, plaque, fx = Finale(a, "chess")
+    Check(plaque and fx and a:Visible(fx.glow), "no glow behind the plaque")
+    local point = fx.glow.points[#fx.glow.points]
+    Check(point[1] == "CENTER" and point[2] == plaque and point[3] == "CENTER" and (point[4] or 0) == 0
+        and (point[5] or 0) == 0, "the glow isn't centred on the plaque")
+    local file = io.open(ROOT .. "media/result/glow.tga", "rb")
+    local data = file:read("a")
+    file:close()
+    local width, height = data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
+    local function Alpha(x, y) return data:byte(19 + (y * width + x) * 4 + 3) end
+    local function Ring(count, at)
+        local best, first, last = -1
+        for i = 0, count - 1 do
+            local alpha = at(i)
+            if alpha > best then
+                best, first, last = alpha, i, i
+            elseif alpha == best then
+                last = i
+            end
+        end
+        return first + 0.5, last + 0.5
+    end
+    local left, right = Ring(width, function(x) return Alpha(x, math.floor(height / 2)) end)
+    local top, bottom = Ring(height, function(y) return Alpha(math.floor(width / 2), y) end)
+    local sx, sy = fx.glow:GetWidth() / width, fx.glow:GetHeight() / height
+    local pw, ph = plaque:GetWidth(), plaque:GetHeight()
+    local off = {
+        left = (left - width / 2) * sx + pw / 2,
+        right = (right - width / 2) * sx - pw / 2,
+        top = (top - height / 2) * sy + ph / 2,
+        bottom = (bottom - height / 2) * sy - ph / 2,
+    }
+    for side, by in pairs(off) do
+        Check(math.abs(by) <= 1.5, string.format("the ring is %.1f px off the plaque's %s edge", by, side))
+    end
+end)
+
+Test("finale: a draw has the plaque alone, and no sound with game sounds off", function()
+    local a, b = Game()
+    a.soundFiles, b.soundFiles = {}, {}
+    a.ns.db.gameSounds = false
+    Check(a.ns.match.OfferDraw(), "no draw offer")
+    Run(2)
+    b.ns.match.AnswerDraw(true)
+    Run(3)
+    local window, plaque = Finale(a, "chess")
+    Check(plaque and a:Visible(plaque) and plaque.title.text == "It's a draw" and plaque.line.text == "Draw agreed",
+        "draw plaque: " .. tostring(plaque and plaque.title.text) .. " / " .. tostring(plaque and plaque.line.text))
+    Check(not (window.fx and a:Visible(window.fx)) and #a.soundFiles == 0 and #b.soundFiles == 0, "a draw celebrated")
+    local _, lost = Finale(b, "chess")
+    Check(lost and lost.title.text == "It's a draw", "the other side's draw plaque")
+end)
+
+Test("finale: each game's line under the result, and a team's headline", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    local g = a.ns.games
+    Check(g.billiards.ResultLine({ wins = { 3, 1 } }, { winner = 1 }) == "3 racks to 1"
+        and g.billiards.ResultLine({ wins = { 0, 1 } }, { winner = 2 }) == "1 rack to 0", "billiards line")
+    Check(g.spades.ResultLine({ mode = "partners", scores = { 410, 520 } }, { winner = 2, with = 4 }) == "520 to 410"
+        and g.spades.ResultLine({ mode = "solo", scores = { 300, 510, 450, 120 } }, { winner = 2 }) == "510 to 450", "spades line")
+    Check(g.hearts.ResultLine({ scores = { 42, 101, 60, 77 } }, { winner = 1 }) == "42 points to 101", "hearts line")
+    Check(g.thirtyone.ResultLine({}, { winner = 1, reason = "last" }) == "Last one with chips", "31 line")
+    a.ns.tables.CreatePractice("spades", "normal", "partners")
+    Run(2)
+    local t = a.ns.tables.Mine()
+    local text, outcome = a.ns.ResultHeadline(t, { winner = 1, with = 3 })
+    Check(text == "You and Jinx win!" and outcome == "win", "team win: " .. text)
+    text, outcome = a.ns.ResultHeadline(t, { winner = 3, with = 1 })
+    Check(text == "You and Jinx win!" and outcome == "win", "team win as the partner: " .. text)
+    text, outcome = a.ns.ResultHeadline(t, { winner = 2, with = 4 })
+    Check(text == "Jester and Jangles win" and outcome == "lose", "team loss: " .. text)
+    local match = { result = { winner = 1, reason = "chips" }, game = g.holdem, state = {} }
+    Check(a.ns.ResultLine(t, match) == "Won every chip at the table", "a reason loses its full stop")
+end)
+
+Test("billiards: the head string shows over the lamp, and glows while you place behind it", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("billiards", "normal", "eight")
+    Run(2)
+    local board = a.env.MaliGuildGamesGamebilliards.board
+    local line = board.headString
+    local shine = board.shines[1]
+    Check(line:GetParent() == shine:GetParent() and line.drawLayer == "BORDER" and shine.drawLayer == "BACKGROUND",
+        "the head string isn't drawn over the lamp's light")
+    Check(board.state.phase == "break" and board.state.inKitchen, "not placing behind the line at the break")
+    Run(0.2)
+    Check(line.vertex[1] > line.vertex[3] * 1.5 and line.vertex[4] >= 0.5 and line:GetWidth() == 3,
+        "the line doesn't glow while placing behind it")
+    local P = a.ns.poolphysics
+    Check(board:Place(P.HEAD[1] - 30, P.HEAD[2]), "couldn't place the cue ball")
+    Run(0.1)
+    Check(line.vertex[1] == 1 and line.vertex[3] == 1 and line.vertex[4] > 0.25 and line:GetWidth() == 1.5,
+        "the line didn't settle once the ball was placed")
+end)
+
+Test("minimap tooltip: short, with right-click only when it goes somewhere else", function()
+    local a, b = Pair()
+    local button = MinimapButton(a)
+    local function Tip()
+        button.scripts.OnEnter(button)
+        return table.concat(a.base.GameTooltip.tipLines or {}, " | ")
+    end
+    Check(Tip() == "1 online · no open tables | Click: lobby", "tooltip: " .. Tip())
+    b.ns.tables.Create("darts", true, true)
+    Run(3)
+    Check(Tip() == "1 online · 1 open table | Click: lobby", "tooltip with a table: " .. Tip())
+    a.ns.tables.Create("chess", true, true)
+    Run(3)
+    Check(Tip():find("2 open tables | Click: lobby  ·  Right%-click: your table$"), "tooltip at a table: " .. Tip())
+    local c = Client("Solo Vale", { guild = false })
+    c:Login()
+    Run(3)
+    local solo = Find(c, function(f) return f.parent == c.base.Minimap and f.kind == "Button" end)
+    solo.scripts.OnEnter(solo)
+    Check(table.concat(c.base.GameTooltip.tipLines or {}, " | ") == "Nobody else online | Click: lobby", "alone")
+end)
+
 Test("the name: Mali's Tavern on the lobby, the minimap and an away friend's tip, with /mgg kept", function()
     local a = Client("Mali Gnosis", { guild = false, friends = { "Cy Lightfoot" } })
     local c = Client("Cy Lightfoot", { guild = false, friends = { "Mali Gnosis" } })
@@ -9200,13 +10672,13 @@ Test("debug guild: a pretend guild opens lobby chat on your screen alone, and a 
     Check(b:Said("already the real thing") and b.ns.MyGuild() == "Hearth & Halberd", "a real guild was pretended over")
 end)
 
-Test("cards: the dark decks and Arcane get a rim and a fine frame, picture cards have no panel, the table an edge", function()
+Test("cards: the dark decks and Celestial get a rim and a fine frame, picture cards have no panel, the table an edge", function()
     local a = Client("Mali Gnosis")
     a:Login()
     Run(2)
     local parent = a.env.CreateFrame("Frame", nil, a.env.UIParent)
     local card = a.ns.cards.New(parent, 84)
-    local rims = { mali = { 186, 130, 255 }, fel = { 124, 186, 94 }, frost = { 110, 168, 226 } }
+    local rims = { mali = { 186, 130, 255 }, fel = { 124, 186, 94 }, frost = { 206, 172, 96 } }
     for deck, rgb in pairs(rims) do
         card:SetCard("Kh", deck)
         Check(card.rim.shown and card.frame.shown, deck .. " has no rim or frame")
@@ -9232,10 +10704,10 @@ Test("cards: the dark decks and Arcane get a rim and a fine frame, picture cards
         "the king of hearts reads the wrong atlas slots: " .. Slot(card.layers[1]) .. ", " .. Slot(card.layers[2]) .. ", "
         .. Slot(card.layers[3]))
     card:SetCard("5h", "fel")
-    Check(math.floor(card.layers[1].vertex[2] * 255 + 0.5) == 128, "Fel's hearts aren't orange-red")
+    Check(math.floor(card.layers[1].vertex[2] * 255 + 0.5) == 128, "Eldritch's hearts aren't orange-red")
     card:SetCard("5h", "frost")
-    Check(card.glow.shown and math.floor(card.glow.vertex[3] * 255 + 0.5) == 255 and math.abs(card.glow.vertex[4] - 0.45) < 0.01,
-        "Arcane's pips don't shimmer blue")
+    Check(card.glow.shown and math.floor(card.glow.vertex[3] * 255 + 0.5) == 255 and math.abs(card.glow.vertex[4] - 0.3) < 0.01,
+        "Celestial's pips don't shimmer violet")
     card:SetCard("5h", "mali")
     Check(card.glow.shown and math.floor(card.glow.vertex[1] * 255 + 0.5) == 226, "Lounge's pips don't glow their own colour")
 
@@ -9448,7 +10920,7 @@ Test("Jester chatter: each pool's lines all come round before any repeats, and e
     end
     Check(total >= 600, "only " .. total .. " lines in all")
     for _, file in ipairs({ "HeartsBoard", "SpadesBoard", "ThirtyOneBoard", "HoldemBoard", "ChessBoard", "DartsBoard",
-        "PoolBoard" }) do
+        "PoolBoard", "ShuffleBoard" }) do
         local source = io.open(ROOT .. "games/" .. file .. ".lua"):read("a")
         local found = 0
         for kind in source:gmatch('ns%.chatter%.Moment%([^,]+, "([%w_]+)"') do
@@ -9463,6 +10935,386 @@ Test("Jester chatter: each pool's lines all come round before any repeats, and e
     end
 end)
 
+-- Shuffleboard ------------------------------------------------------------------------
+
+-- A throw for whoever's turn it is on this client: a lane, an aim at the far end, a draw's power.
+local function ShuffleTurn(client, power)
+    local board, match = GameBoard(client, "shuffleboard"), client.ns.match.Current()
+    if not board or not match or match.result or board.play then return false end
+    local S = client.ns.games.shuffleboard
+    local state, mine = match.state, client.ns.match.MySeat()
+    if not mine or S.Turn(state) ~= mine then return false end
+    board:SetLane(math.random(30, 170))
+    board:AimAt(math.random(890, 985), math.random(40, 160))
+    board:SetPower(power or (0.93 + math.random() * 0.1))
+    board.throw:Click()
+    return true
+end
+
+local function ShuffleTable(names, watcher, mode, rules)
+    local clients = {}
+    for i, name in ipairs(names) do clients[i] = Client(name) end
+    local w = watcher and Client(watcher)
+    for _, client in ipairs(clients) do client:Login() end
+    if w then w:Login() end
+    Run(10)
+    local host = clients[1]
+    host.ns.tables.Create("shuffleboard", true, true, mode, rules)
+    Run(3)
+    local tid = host.ns.tables.Mine().id
+    Check(clients[2].ns.tables.Sit(tid, 0), clients[2].name .. " couldn't sit")
+    Run(3)
+    if w then
+        w.ns.tables.Watch(tid)
+        Run(3)
+    end
+    Check(host.ns.tables.Start(), "the table wouldn't start")
+    Run(4)
+    return clients, w, tid
+end
+
+local function PlayShuffle(clients, limit, done, lines)
+    for _ = 1, limit do
+        if done() then return end
+        for _, client in ipairs(clients) do
+            ShuffleTurn(client)
+            local board = lines and GameBoard(client, "shuffleboard")
+            if board then
+                for _, line in ipairs(board.history) do lines[line] = true end
+            end
+        end
+        Run(0.5)
+    end
+end
+
+Test("shuffleboard practice: a race plays out through the board, Jester waits for each throw to stop, and it's heard", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(17)
+    a.ns.tables.CreatePractice("shuffleboard", "normal", "chill", { race = "11" }, 1)
+    Run(1)
+    local S = a.ns.games.shuffleboard
+    local board = GameBoard(a, "shuffleboard")
+    Check(board and a:Visible(board), "no shuffleboard board")
+    Check(board.beads.title.text:find("Race to 11") and board.beads.title.text:find("Round 1"),
+        "the bead board doesn't say the race: " .. tostring(board.beads.title.text))
+    Check(board.plates[1].detail.text:find("Pink") and board.plates[2].detail.text:find("Cyan"),
+        "the plates don't name the Lounge's pucks: " .. tostring(board.plates[1].detail.text))
+    Check(board.plates[2].detail.text:find("Hammer") and not board.plates[1].detail.text:find("Hammer"),
+        "the plate with the hammer doesn't say so: " .. tostring(board.plates[2].detail.text))
+    Check(a:Visible(board.plates[1].crown) and not a:Visible(board.plates[2].crown), "the crown doesn't mark who throws first")
+    Check(board.beads.rows[1][1].parent == board.plates[1].top and board.beads.rows[2][1].parent == board.plates[2].top,
+        "each plate doesn't carry its own beads")
+    Check(not board.throw:IsEnabled(), "Throw was live before any aim")
+    local early, throws, seen, lines = false, 0, nil, {}
+    for _ = 1, 3000 do
+        local match = a.ns.match.Current()
+        if match.result then break end
+        local action = match.state.action
+        if action and action ~= seen then
+            seen = action
+            if action.seat == 1 then
+                local slides = #action.frames * 4 / 240
+                local at = a.env.GetTime()
+                for _ = 1, 400 do
+                    Run(0.05)
+                    local now = a.ns.match.Current()
+                    if now.result or (now.state.action ~= action and now.state.action and now.state.action.seat == 2) then
+                        if not now.result and a.env.GetTime() - at < slides then early = true end
+                        break
+                    end
+                    if now.state.action ~= action then break end
+                end
+            end
+        end
+        if ShuffleTurn(a) then
+            throws = throws + 1
+            Run(0.05)
+            Check(board.play, "a throw didn't play out on the table")
+            Check(not board:Mine(), "you could aim while a puck was sliding")
+        end
+        for _, line in ipairs(board.history) do lines[line] = true end
+        Run(0.25)
+    end
+    local match = a.ns.match.Current()
+    Check(match.result, "the race never finished")
+    Check(throws >= 4, "Mali barely played")
+    Check(not early, "Jester threw while the last puck was still sliding")
+    for line in pairs(lines) do
+        Check(not line:find("You|r puts") and not line:find("Jester|r put "), "the log says: " .. line)
+    end
+    for _ = 1, 40 do
+        if not board.play then break end
+        Run(0.25)
+    end
+    local state = match.state
+    for seat = 1, 2 do
+        local left = 0
+        for i = 1, state.race do
+            local bead = board.beads.rows[seat][i]
+            if bead.at <= 12 + i * bead:GetWidth() + 0.5 then left = left + 1 end
+        end
+        Check(left == math.min(state.race, state.scores[seat]), "the bead board shows " .. left .. " for seat " .. seat
+            .. ", the score is " .. state.scores[seat])
+    end
+    local heard = {}
+    for _, sound in ipairs(a.soundFiles or {}) do
+        local name = sound.path:match("sounds\\shuffle\\(.-)%.ogg$")
+        if name then heard[name:match("^%a+")] = true end
+        Check(sound.channel == "SFX", "a table sound played outside the effects channel")
+    end
+    Check(heard.release and heard.slide and heard.bead, "missing table sounds")
+end)
+
+Test("shuffleboard guild table: throws and rounds agree everywhere, a watcher included", function()
+    math.randomseed(43)
+    local clients, w = ShuffleTable({ "Mali Gnosis", "Ithras Grimvalor" }, "Pell Quickfoot", "chill", { race = "11" })
+    local a, b = clients[1], clients[2]
+    local state = a.ns.match.Current().state
+    Check(state.race == 11 and state.mode == "chill", "the table rules didn't reach the game")
+    local lines = {}
+    PlayShuffle(clients, 2400, function()
+        local match = a.ns.match.Current()
+        return match.result or match.state.round >= 3
+    end, lines)
+    Run(10)
+    local match = a.ns.match.Current()
+    Check(match.result or match.state.round >= 3, "stalled in round " .. match.state.round)
+    Check(Saved(b) == Saved(a), "Ithras sees a different game")
+    Check(Saved(w) == Saved(a), "the watcher sees a different game")
+    Check(GameBoard(w, "shuffleboard") and not GameBoard(w, "shuffleboard"):Mine(), "the watcher could throw")
+    local said = false
+    for line in pairs(lines) do said = said or line:find("in round") ~= nil or line:find("no score") ~= nil end
+    Check(said, "nobody's log told a round's score")
+end)
+
+Test("shuffleboard guild table: rounds with 15% of messages lost still agree everywhere", function()
+    math.randomseed(31)
+    Reset()
+    local clients = ShuffleTable({ "Mali Gnosis", "Ithras Grimvalor" }, nil, "chill", { race = "11" })
+    local a = clients[1]
+    world.drop = function() return math.random() < 0.15 end
+    PlayShuffle(clients, 3000, function()
+        local match = a.ns.match.Current()
+        return match.result or match.state.round >= 3
+    end)
+    world.drop = nil
+    Run(20)
+    local match = a.ns.match.Current()
+    Check(match.result or match.state.round >= 3, "stalled in round " .. match.state.round)
+    Check(Saved(clients[2]) == Saved(a), "the table split")
+end)
+
+Test("shuffleboard: Clutch Mode throws with the swing, power on the way up and the mark on the way back", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(5)
+    a.ns.tables.CreatePractice("shuffleboard", "normal", "clutch", nil, 1)
+    Run(1)
+    local S, physics = a.ns.games.shuffleboard, a.ns.shufflephysics
+    local board = GameBoard(a, "shuffleboard")
+    Check(board.power.value.text == "Click the table to aim", "no hint to aim first: " .. tostring(board.power.value.text))
+    board:SetLane(100)
+    board:AimAt(960, 100)
+    Check(board.throw.label.text == "Throw" and board.throw:IsEnabled(), "no Throw button once aimed")
+    board.throw:Click()
+    Check(board.swing and board.swing.phase == "up" and a:Visible(board.swingCatch), "the swing didn't start")
+    Check(board.throw.label.text == "Power!", "the button doesn't call for the power: " .. tostring(board.throw.label.text))
+    Check(not a:Visible(board.power.shade), "the colours showed while the needle climbed")
+    Run(1.4)
+    board.swingCatch.scripts.OnMouseDown(board.swingCatch, "LeftButton")
+    local power = board.swing and board.swing.power
+    Check(power and power > 0.9 and power < 1.1, "the power click didn't take the needle: " .. tostring(power))
+    Check(board.throw.label.text == "Release!", "the button doesn't call for the release")
+    Run(power / board:SwingBack(power))
+    Check(a:Visible(board.power.shade) and board.power.shadeAlpha == 1, "the colours didn't come up round the mark")
+    Check(a:Visible(board.power.notch) and not a:Visible(board.power.tick), "the set power isn't marked on the way back")
+    board.swingCatch.scripts.OnMouseDown(board.swingCatch, "LeftButton")
+    Run(0.05)
+    local action = a.ns.match.Current().state.action
+    Check(action and action.seat == 1 and board.play, "the third click didn't throw")
+    local want = physics.Speed(power, math.sqrt(910 * 910))
+    Check(math.abs(action.throw.speed - want) <= 1, "the throw's power isn't the clicked power against the aim")
+    Check(math.abs(board.lastMiss) < 0.6, "clicking at the mark missed it by " .. board.lastMiss)
+    Check(not a:Visible(board.swingCatch), "the swing kept catching clicks after the throw")
+    Check(not board.locked, "the aim didn't come free after the throw")
+    Run(0.3)
+    Check(not a:Visible(board.power.shade), "the colours stayed after the throw")
+    for _ = 1, 200 do
+        Run(0.25)
+        local state = a.ns.match.Current().state
+        if state.turn == 1 and not board.play then break end
+    end
+    board:AimAt(960, 100)
+    board.throw:Click()
+    Run(1.5)
+    board.throw:Click()
+    power = board.swing and board.swing.power
+    Check(power and power > 1.02, "power past 100% was cut back: " .. tostring(power))
+    for _ = 1, 30 do Run(0.1) end
+    action = a.ns.match.Current().state.action
+    Check(action.seat == 1 and board.lastMiss == -1, "a swing left alone didn't throw, as far off as it gets")
+    Check(math.abs(action.throw.speed - math.min(physics.Hardest(), physics.Speed(power, 910))) <= 1,
+        "the throw didn't take the power past 100%")
+    -- A power click that lands just after the needle turns at the top of the bar is
+    -- still the power click, not the release.
+    for _ = 1, 200 do
+        Run(0.25)
+        local state = a.ns.match.Current().state
+        if state.turn == 1 and not board.play then break end
+    end
+    local thrown = a.ns.match.Current().state.action
+    board:AimAt(960, 100)
+    board.throw:Click()
+    Run(1.55)
+    Check(board.swing and board.swing.turned and board.swing.phase == "down", "the needle didn't turn at the top of the bar")
+    Run(0.1)
+    local late = board.swing.needle
+    board.swingCatch.scripts.OnMouseDown(board.swingCatch, "LeftButton")
+    power = board.swing and board.swing.power
+    Check(board.swing and board.swing.phase == "down" and power == physics.TOP and a.ns.match.Current().state.action == thrown,
+        "a late power click after the needle turned at the top threw instead, at " .. tostring(late))
+    Check(late < 1, "the late click didn't come after the needle was back under 100%: " .. tostring(late))
+    Run(late / board:SwingBack(power))
+    board.swingCatch.scripts.OnMouseDown(board.swingCatch, "LeftButton")
+    Run(0.05)
+    Check(a.ns.match.Current().state.action ~= thrown and math.abs(board.lastMiss) < 0.6,
+        "after a late power click the release at the mark missed by " .. tostring(board.lastMiss))
+end)
+
+Test("shuffleboard: aim, lane and power: Throw waits for an aim, the throw goes where it's set, and Shift aims finely", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(9)
+    a.ns.tables.CreatePractice("shuffleboard", "normal", "chill", nil, 1)
+    Run(1)
+    local S, physics = a.ns.games.shuffleboard, a.ns.shufflephysics
+    local board = GameBoard(a, "shuffleboard")
+    Check(board:Mine(), "Mali doesn't throw first")
+    Check(board.power01 == 1, "power doesn't start at 100%")
+    Check(board.power.value.text == "Click the table to aim", "no hint to aim first: " .. tostring(board.power.value.text))
+    board:Nudge(0.03)
+    Check(math.abs(board.power01 - 1.03) < 1e-6, "the wheel didn't move the power a step at a time: " .. board.power01)
+    board:AimAt(950, 140)
+    Check(board.power.value.text == "103%", "the power doesn't read 103% on the bar: " .. tostring(board.power.value.text))
+    board:Nudge(0.2)
+    Check(math.abs(board.power01 - 1.1) < 1e-6, "power went past 110%")
+    board:SetLane(60)
+    board:AimAt(950, 140)
+    board:Unlock()
+    Check(not board.throw:IsEnabled(), "Throw stayed live after the aim was let go")
+    board:AimAt(950, 140)
+    local throw = S.ParseThrow(board:MoveFor(1))
+    Check(throw.y == 60 * physics.GRID, "the puck didn't leave from its lane")
+    local angle = math.deg(math.atan(throw.dy / throw.dx))
+    local want = math.deg(math.atan(80 / 900))
+    Check(math.abs(angle - want) < 0.8, ("the throw went off its aim: %.2f vs %.2f"):format(angle, want))
+    local reach = physics.Reach(throw.speed)
+    Check(math.abs(reach - math.sqrt(900 * 900 + 80 * 80)) < 30, "100% didn't reach the aim: " .. reach)
+    local sx, sy = S.Project(950, 140)
+    local x, y = S.Unproject(sx, sy)
+    Check(math.abs(x - 950) < 0.01 and math.abs(y - 140) < 0.01, "the camera doesn't come back to the same spot")
+    local function Point(px, py)
+        local bx, by = S.Project(px, py)
+        a.cursorX, a.cursorY = bx, 800 - by
+        Run(0.05)
+    end
+    local input = board.inputs[1]
+    board.mouseOver = true
+    Point(40, 44)
+    input.scripts.OnMouseDown(input, "LeftButton")
+    Check(math.abs(board.lane - 44) < 0.1, "a click at the near end didn't move the puck across: " .. board.lane)
+    Check(math.abs(board.aim.y - 140) < 0.01, "moving the puck moved the aim")
+    Point(940, 100)
+    input.scripts.OnMouseDown(input, "LeftButton")
+    Check(board.locked and math.abs(board.aim.x - 940) < 0.5 and math.abs(board.aim.y - 100) < 0.5, "a click didn't set the aim")
+    Point(960, 130)
+    Check(math.abs(board.aim.y - 100) < 0.01, "a set aim followed the mouse")
+    a.shift = true
+    Point(960, 190)
+    Check(math.abs(board.aim.y - 106) < 0.3 and math.abs(board.aim.x - 940) < 0.3,
+        "Shift didn't move the aim a tenth as far: " .. board.aim.x .. ", " .. board.aim.y)
+    a.shift = false
+    Point(700, 20)
+    Check(math.abs(board.aim.y - 106) < 0.3, "letting go of Shift moved the aim")
+    input.scripts.OnMouseUp(input, "RightButton")
+    Check(not board.locked, "right-click didn't let the aim go")
+    Point(930, 120)
+    Check(math.abs(board.aim.x - 930) < 0.5 and math.abs(board.aim.y - 120) < 0.5, "a free aim didn't follow the mouse")
+    input.scripts.OnMouseDown(input, "LeftButton")
+    board.mouseOver = false
+    board.throw:Click()
+    Run(0.1)
+    Check(board.play and a.ns.match.Current().state.action.seat == 1, "Throw didn't throw")
+end)
+
+Test("shuffleboard: rooms, tables and puck sets: each choice has its art, and the table follows the room", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("shuffleboard", "normal", "chill", nil, 1)
+    Run(1)
+    local S = a.ns.games.shuffleboard
+    local board = GameBoard(a, "shuffleboard")
+    local function Exists(path)
+        local f = io.open(ROOT .. path:gsub("^Interface\\AddOns\\MaliGuildGames\\", ""):gsub("\\", "/") .. ".tga")
+        if f then f:close() end
+        return f ~= nil
+    end
+    for room, deck in pairs(S.ROOM_TABLES) do
+        a.ns.SetGameOption("shuffleboard", "room", room)
+        board:Paint()
+        Check(board.deck == deck, room .. " didn't bring its own table")
+        Check(Exists(board.surface.texture), "no table picture for " .. deck)
+        Check(Exists(board.map.art.texture), "no map for " .. deck)
+    end
+    a.ns.SetGameOption("shuffleboard", "deck", "fel")
+    a.ns.SetGameOption("shuffleboard", "room", "tavern")
+    board:Paint()
+    Check(board.deck == "fel" and board.set == "brimstone", "the table or its pucks didn't follow the choice")
+    for key in pairs(S.SETS) do
+        a.ns.SetGameOption("shuffleboard", "pucks", key)
+        board:Paint()
+        Check(board.set == key and Exists("media\\shuffle\\pucks-" .. key), "no pucks for " .. key)
+    end
+    Check(Exists(board.power.shade.texture), "no colours for Clutch's mark")
+end)
+
+-- The game runs Lua 5.1, where a function can reach at most 60 locals from outside
+-- it; these tests run a newer Lua that allows far more, so count them here. The
+-- listing counts _ENV as one, which 5.1 doesn't have, so 60 here is 59 there.
+Test("every function stays under the game's limit of 60 outside locals", function()
+    local listing = io.popen("texluac -v 2>/dev/null")
+    local have = listing and listing:read("a") or ""
+    if listing then listing:close() end
+    if not have:find("Lua") then
+        print("      (no texluac here, skipped)")
+        return
+    end
+    local checked = 0
+    for line in io.lines(ROOT .. "MaliGuildGames.toc") do
+        local file = line:match("^([%w\\_/]+%.lua)%s*$")
+        if file then
+            file = file:gsub("\\", "/")
+            local pipe = io.popen("texluac -l -l -p " .. ROOT .. file)
+            local current
+            for out in pipe:lines() do
+                current = out:match("^function <([^>]+)>") or out:match("^main <([^>]+)>") or current
+                local count = tonumber(out:match("^upvalues %((%d+)%)"))
+                if count then
+                    Check(count <= 60, file .. ": " .. count .. " outside locals in the function at " .. tostring(current))
+                end
+            end
+            pipe:close()
+            checked = checked + 1
+        end
+    end
+    Check(checked > 40, "the TOC listed only " .. checked .. " files")
+end)
+
 Test("only the allowed globals are created", function()
     local a = Client("Mali Gnosis")
     a:Login()
@@ -9472,6 +11324,188 @@ Test("only the allowed globals are created", function()
     end
     for key, value in pairs(a.env.SlashCmdList) do
         Check(key == "MALIGUILDGAMES", "unexpected slash command " .. key)
+    end
+end)
+
+Test("turn clock at the skill games: 90 seconds, starting once the table settles, with a warning at 15", function()
+    local clients = ShuffleTable({ "Mali Gnosis", "Ithras Grimvalor" })
+    local S = clients[1].ns.games.shuffleboard
+    local function Turn() return clients[1].ns.match.Current().state.turn end
+    local p = clients[Turn()]
+    local q = clients[3 - Turn()]
+    local pb, qb = GameBoard(p, "shuffleboard"), GameBoard(q, "shuffleboard")
+    local _, limit = p.ns.games.shuffleboard.TurnClock()
+    Check(limit == 90, "the shuffleboard clock isn't 90 seconds: " .. tostring(limit))
+    pb:SetLane(100)
+    pb:AimAt(960, 100)
+    pb.throw:Click()
+    local busy = false
+    for _ = 1, 20 do
+        Run(0.1)
+        if qb:Busy() then busy = true break end
+    end
+    Check(busy, "the throw never played on the other screen")
+    Check(q.ns.games.shuffleboard.TurnClock() == nil, "the clock ran while the throw was still sliding")
+    for _ = 1, 200 do
+        if not qb:Busy() then break end
+        Run(0.1)
+    end
+    local settled = q.env.GetTime()
+    Run(0.2)
+    local start = q.ns.games.shuffleboard.TurnClock()
+    Check(start and start >= settled - 0.11, "the clock didn't start once the table settled")
+    local warned, said = 0, nil
+    q.ns.Listen("TURNCLOCK", function() warned = warned + 1 end)
+    local headline = qb.Headline
+    qb.Headline = function(self, seat, text, ...)
+        said = text
+        return headline(self, seat, text, ...)
+    end
+    local seq = q.ns.match.Current().seq
+    Run(70)
+    Check(warned == 0 and q.ns.match.Current().seq == seq, "the warning or Jester came before 75 seconds")
+    Run(6)
+    Check(warned == 1 and said == "15 seconds!", "no warning at 15 seconds: " .. tostring(said))
+    Check(q.ns.match.Current().seq == seq, "Jester threw with time left")
+    Run(16)
+    Check(q.ns.match.Current().seq > seq, "the clock never threw at 90 seconds")
+    local hearts = q.ns.games.hearts
+    Check(not hearts.TurnClock or select(2, hearts.TurnClock()) == nil or select(2, hearts.TurnClock()) == 60,
+        "the card games' clock changed")
+end)
+
+Test("shuffleboard: a freeze mid-swing doesn't carry the Clutch needle past the mark", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    a.ns.tables.CreatePractice("shuffleboard", "normal", "clutch", nil, 1)
+    Run(1)
+    local board = GameBoard(a, "shuffleboard")
+    for _ = 1, 100 do
+        if board:Mine() and not board:Busy() then break end
+        Run(0.25)
+    end
+    board:SetLane(100)
+    board:AimAt(960, 100)
+    board.throw:Click()
+    Run(0.5)
+    local before = board.swing and board.swing.needle
+    local seq = a.ns.match.Current().seq
+    board:StepSwing(a.env.GetTime() + 2)
+    Check(board.swing and board.swing.phase == "up" and board.swing.needle - before < 0.1,
+        "a two-second freeze moved the needle: " .. tostring(board.swing and board.swing.needle))
+    board:StepSwing(a.env.GetTime() + 2.05)
+    Check(board.swing and a.ns.match.Current().seq == seq, "the freeze threw the puck")
+end)
+
+Test("friends outside a guild: after one game together, they find each other at every login", function()
+    local a = Client("Mali Gnosis", { guild = false, friends = {} })
+    local b = Client("Bo Stonefist", { guild = false, friends = {} })
+    a:Login()
+    b:Login()
+    Run(12)
+    Check(not a.ns.peers["Bo Stonefist"], "they found each other with nothing to go on")
+    a.ns.tables.Create("chess", false, true)
+    Run(2)
+    a.ns.tables.Invite("Bo Stonefist")
+    Run(2)
+    b.ns.tables.AcceptInvite()
+    Run(3)
+    a.ns.tables.Start()
+    Run(3)
+    Check(a.ns.match.Current(), "the game didn't start")
+    a.online, b.online = false, false
+    local a2 = Client("Mali Gnosis", { guild = false, friends = {} })
+    local b2 = Client("Bo Stonefist", { guild = false, friends = {} })
+    a2.env.MaliGuildGamesDB = a.env.MaliGuildGamesDB
+    b2.env.MaliGuildGamesDB = b.env.MaliGuildGamesDB
+    a2:Login()
+    b2:Login()
+    Run(12)
+    Check(a2.ns.peers["Bo Stonefist"] and b2.ns.peers["Mali Gnosis"], "they didn't find each other at the next login")
+    a2.ns.tables.Create("darts", true, true)
+    Run(4)
+    Check(b2.ns.tables.Get(a2.ns.tables.Mine().id), "the open table didn't reach the other player")
+    a2:Slash("debug friends")
+    Check(a2:Said("Friends list: 0") and a2:Said("Played with: Bo Stonefist %(answered"), "debug friends doesn't say so")
+end)
+
+Test("friends: after a game, each makes a table and an invite still goes through", function()
+    local a = Client("Mali Gnosis", { guild = false, friends = { "Bo Stonefist" } })
+    local b = Client("Bo Stonefist", { guild = false, friends = { "Mali Gnosis" } })
+    a:Login()
+    b:Login()
+    Run(12)
+    a.ns.tables.Create("chess", true, true)
+    Run(3)
+    local id = a.ns.tables.Mine().id
+    b.ns.tables.Sit(id, 0)
+    Run(3)
+    a.ns.tables.Start()
+    Run(2)
+    b.ns.match.Resign()
+    Run(4)
+    a.ns.tables.Leave()
+    Run(4)
+    b.ns.tables.Create("darts", true, true)
+    a.ns.tables.Create("billiards", false, true, "eight")
+    Run(4)
+    a.ns.tables.Invite("Bo Stonefist")
+    Run(2)
+    Check(b.ns.tables.Incoming() and not a:Said("Bo Stonefist is"), "the invite bounced: " .. (a:Said("Bo Stonefist is") or "no reply"))
+    b.ns.tables.AcceptInvite()
+    Run(3)
+    Check(Seats(a, a.ns.tables.Mine().id) == "Mali Gnosis,Bo Stonefist", "Bo didn't move to the new table")
+end)
+
+Test("moving tables: alone at your own table, sitting or watching elsewhere takes you there", function()
+    local a, b, c = Client("Mali Gnosis"), Client("Bo Stonefist"), Client("Cara Wynd")
+    a:Login()
+    b:Login()
+    c:Login()
+    Run(10)
+    Check(a.ns.tables.Create("chess", true, true), "Mali couldn't make a table")
+    Check(b.ns.tables.Create("chess", true, true), "Bo couldn't make a table")
+    Run(3)
+    local aid, bid = a.ns.tables.Mine().id, b.ns.tables.Mine().id
+    Check(b.ns.tables.Sit(aid, 0), "Bo couldn't leave his empty table for Mali's")
+    Run(3)
+    Check(not b.ns.tables.Mine() and a.ns.tables.SeatOf(a.ns.tables.Mine(), "Bo Stonefist"), "Bo didn't move to Mali's table")
+    Check(not a.ns.tables.Get(bid) and not c.ns.tables.Get(bid), "Bo's empty table didn't close")
+    Check(c.ns.tables.Create("chess", true, true), "Cara couldn't make a table")
+    Run(3)
+    local cid = c.ns.tables.Mine().id
+    Check(not b.ns.tables.Sit(cid, 0) and b:Said("Leave your current table first"), "a guest walked out on a table with someone at it")
+    Check(not a.ns.tables.Watch(cid) and a.ns.tables.Mine(), "a host walked out on her guest")
+    Check(c.ns.tables.Watch(aid), "Cara couldn't leave her empty table to watch")
+    Run(3)
+    local here, role = c.ns.tables.Where(c.ns.player)
+    Check(not c.ns.tables.Mine() and here and here.id == aid and role == "watch", "Cara isn't watching Mali's table")
+    Check(not a.ns.tables.Get(cid), "Cara's empty table didn't close")
+end)
+
+Test("card clocks: Spades and Hold'em warn at 15 seconds left, then tick at 10", function()
+    local tables = {
+        spades = function() return SpadesTable({ "Mali Gnosis", "Ithras Grimvalor" }) end,
+        holdem = function() return HoldemTable({ "Cara Wynd", "Pell Quickfoot" }) end,
+    }
+    for _, game in ipairs({ "spades", "holdem" }) do
+        local clients = tables[game]()
+        local heard = {}
+        for _, client in ipairs(clients) do
+            local gameSound = client.ns.GameSound
+            client.ns.GameSound = function(moment, ...)
+                local start, limit = client.ns.games[game].TurnClock()
+                if moment == "turn" and start then
+                    heard[#heard + 1] = math.floor(limit - (client.env.GetTime() - start) + 0.5)
+                end
+                return gameSound(moment, ...)
+            end
+        end
+        Run(64)
+        local found = {}
+        for _, left in ipairs(heard) do found[left] = true end
+        Check(found[15] and found[10], game .. ": the clock sounded at " .. table.concat(heard, ", "))
     end
 end)
 
