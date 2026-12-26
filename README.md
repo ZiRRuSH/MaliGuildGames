@@ -5,9 +5,9 @@
 <h1 align="center">🃏 Mali's Tavern</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.10.1-f29e3b" alt="Version 0.10.1">
-  <img src="https://img.shields.io/badge/WoW-Forever-8788ee" alt="WoW Forever">
-  <img src="https://img.shields.io/badge/license-MIT-4d4066" alt="MIT license">
+  <img src="https://img.shields.io/badge/version-0.10.1-8a4fd0" alt="Version 0.10.1">
+  <img src="https://img.shields.io/badge/WoW-Forever-4a2a5e" alt="WoW Forever">
+  <img src="https://img.shields.io/badge/license-MIT-1f7a45" alt="MIT license">
 </p>
 
 **Pull up a chair.** Mali's Tavern is an old-school game room for WoW Forever. Wander into the lobby, sit down at a table, and play Billiards, Shuffleboard, Spades, Hearts, 31, Texas Hold'em, Chess or Darts with your guildmates and friends, with lobby chat, table chat and room for anyone who'd rather watch. Nobody around? Practice against Jester and his crew.
