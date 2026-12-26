@@ -11,4 +11,9 @@ ignore:
     - tests
     - tools
     - releases
+    - media/chess/modern/paper.tga
+    - media/surfaces/goblin.tga
+    - media/surfaces/ice.tga
+    - media/surfaces/oak.tga
+    - media/surfaces/sand.tga
     - .gitignore
