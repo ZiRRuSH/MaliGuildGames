@@ -205,9 +205,10 @@ Got a game you'd love to play at the tavern? Suggest it.
 ## 👪 The Mali family
 
 Mali's Tavern is one of the Mali family of addons for WoW Forever. They share one look and one Flavor setup. Its siblings:
-- **Mali Music Player**
-- **Mali Fishing**
-- **Mali Shards**
+- **[Mali Music Player](https://www.curseforge.com/wow/addons/malimusicplayer)**
+- **[Mali Fishing](https://www.curseforge.com/wow/addons/malifishing)**
+- **[Mali Shards](https://www.curseforge.com/wow/addons/malishards)**
+- **[Mali Auto Open](https://www.curseforge.com/wow/addons/maliautoopen)**
 
 ## 🙏 Thanks
 
@@ -217,6 +218,8 @@ Mali's Tavern is one of the Mali family of addons for WoW Forever. They share on
 - **The Poppins typeface**, by the Poppins Project Authors, used at the card table, under the SIL Open Font License (see `media/fonts/OFL-Poppins.txt`).
 - **The Comic Relief typeface**, by the Comic Relief Project Authors, drawn into the chalk on the darts scoreboards, under the SIL Open Font License.
 - **The Crimson Pro typeface**, by the Crimson Pro Project Authors, drawn into the card corners, under the SIL Open Font License.
+
+Mali's Tavern is a fan-made add-on, not affiliated with or endorsed by Blizzard Entertainment.
 
 ## 🛠️ For developers
 
@@ -245,6 +248,8 @@ Mali's Tavern is plain Lua 5.1 for WoW Forever, with no libraries. Its folder, s
 
 ```sh
 texlua tests/comm-test.lua         # lobby, tables, network play, the UI
+texlua tests/billiards-test.lua    # Billiards physics, 8-ball and 9-ball rules, house rules and fouls
+texlua tests/shuffle-test.lua      # Shuffleboard physics, scoring, rules and the computer
 texlua tests/holdem-test.lua       # Hold'em hands, betting, side pots and the odds coach
 texlua tests/chess-test.lua quick  # chess rules, including perft
 texlua tests/darts-test.lua        # Darts board, all four modes, finishes and the computer
