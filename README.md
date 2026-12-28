@@ -214,6 +214,7 @@ Mali's Tavern is one of the Mali family of addons for WoW Forever. They share on
 
 - **Ithras Grimvalor**, for testing the very first tables and games.
 - **Storyhunter Xp**, for testing the games with me and helping find the bugs that need finding.
+- **[wago.tools](https://wago.tools)**, for its game data exports. The emote voices at the tables come from its EmotesText and EmotesTextSound tables.
 - **The Inter typeface**, by Rasmus Andersson, under the SIL Open Font License (see `media/Inter-OFL.txt`).
 - **The Poppins typeface**, by the Poppins Project Authors, used at the card table, under the SIL Open Font License (see `media/fonts/OFL-Poppins.txt`).
 - **The Comic Relief typeface**, by the Comic Relief Project Authors, drawn into the chalk on the darts scoreboards, under the SIL Open Font License.
