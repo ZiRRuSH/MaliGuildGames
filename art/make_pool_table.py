@@ -195,29 +195,29 @@ def main(out):
                "bl": (-RAIL, H + RAIL - CORNER_SPAN), "br": (W + RAIL - CORNER_SPAN, H + RAIL - CORNER_SPAN)}
     for key, (x0, y0) in corners.items():
         for name, arr in layers.items():
-            cut(arr, x0, y0, x0 + CORNER_SPAN, y0 + CORNER_SPAN, (256, 256)).save(f"{out}/corner-{key}-{name}.tga")
+            cut(arr, x0, y0, x0 + CORNER_SPAN, y0 + CORNER_SPAN, (256, 256)).save(f"{out}/corner-{key}-{name}.png")
     sides = {"top": -RAIL, "bottom": H - SIDE_DOWN}
     for key, y0 in sides.items():
         for name, arr in layers.items():
             cut(arr, W / 2 - SIDE_HALF, y0, W / 2 + SIDE_HALF, y0 + RAIL + SIDE_DOWN, (256, 256)).save(
-                f"{out}/side-{key}-{name}.tga")
+                f"{out}/side-{key}-{name}.png")
     x0, x1 = STRIP_FROM, STRIP_FROM + STRIP_LEN
-    cut(layers["rail"], x0, -RAIL, x1, -CUSH, (512, 64)).save(f"{out}/strip-rail.tga")
-    cut(layers["cushion"], x0, -CUSH, x1, 0, (512, 32)).save(f"{out}/strip-cushion.tga")
-    cut(layers["shade"], x0, 0, x1, 10, (512, 32)).save(f"{out}/strip-shade.tga")
-    diamond().save(f"{out}/diamond.tga")
-    falloff().save(f"{out}/falloff.tga")
-    light().save(f"{out}/light.tga")
-    floor().save(f"{out}/floor.tga")
-    dash().save(f"{out}/dash.tga")
+    cut(layers["rail"], x0, -RAIL, x1, -CUSH, (512, 64)).save(f"{out}/strip-rail.png")
+    cut(layers["cushion"], x0, -CUSH, x1, 0, (512, 32)).save(f"{out}/strip-cushion.png")
+    cut(layers["shade"], x0, 0, x1, 10, (512, 32)).save(f"{out}/strip-shade.png")
+    diamond().save(f"{out}/diamond.png")
+    falloff().save(f"{out}/falloff.png")
+    light().save(f"{out}/light.png")
+    floor().save(f"{out}/floor.png")
+    dash().save(f"{out}/dash.png")
     glow = np.asarray(mp.glow(K), np.float32)
-    cut(glow, x0, -6, x1, 4, (512, 32)).save(f"{out}/strip-glow.tga")
+    cut(glow, x0, -6, x1, 4, (512, 32)).save(f"{out}/strip-glow.png")
     # The glow is soft, so its corner and side pieces can be half the size.
     for key, (gx, gy) in corners.items():
-        cut(glow, gx, gy, gx + CORNER_SPAN, gy + CORNER_SPAN, (128, 128)).save(f"{out}/corner-{key}-glow.tga")
+        cut(glow, gx, gy, gx + CORNER_SPAN, gy + CORNER_SPAN, (128, 128)).save(f"{out}/corner-{key}-glow.png")
     for key, gy in sides.items():
         cut(glow, W / 2 - SIDE_HALF, gy, W / 2 + SIDE_HALF, gy + RAIL + SIDE_DOWN, (128, 128)).save(
-            f"{out}/side-{key}-glow.tga")
+            f"{out}/side-{key}-glow.png")
     print("table pieces ->", out)
 
 

@@ -4,7 +4,7 @@ and the piece shadow.
     python3 art/make_chess_modern.py out            # write the textures to out/
     python3 art/make_chess_modern.py out --board starlight  # just one board's parts
 
-Copy out/*.tga into media/chess/modern/, then run art/make_chess_3d.py: it makes the six
+Copy out/*.png into media/chess/modern/, then run art/make_chess_3d.py: it makes the six
 turned sets, the Fantasy set, the boards, their frames, the studs (into the parts' empty
 slot) and the moves panels.
 """
@@ -129,15 +129,15 @@ def last_move(size=128, radius=10):
 
 
 def board(key, out):
-    parts(BOARDS[key], list(BOARDS).index(key) * 5).save(out / f"parts-{key}.tga")
+    parts(BOARDS[key], list(BOARDS).index(key) * 5).save(out / f"parts-{key}.png")
 
 
 def export(out):
     out.mkdir(parents=True, exist_ok=True)
     for key in BOARDS:
         board(key, out)
-    shadow().save(out / "shadow.tga")
-    last_move().save(out / "last-move.tga")
+    shadow().save(out / "shadow.png")
+    last_move().save(out / "last-move.png")
 
 
 if __name__ == "__main__":

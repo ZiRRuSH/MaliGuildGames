@@ -265,7 +265,7 @@ def vignette(size=256):
 
 def oval_mask():
     """The felt's oval, from the table's own surround quarter turned inside out."""
-    quarter = Image.open(ADDON / "media/cards/surround.tga").convert("RGBA")
+    quarter = Image.open(ADDON / "media/cards/surround.png").convert("RGBA")
     w, h = quarter.size
     full = Image.new("RGBA", (w * 2, h * 2))
     full.paste(quarter, (0, 0))
@@ -366,7 +366,7 @@ def export(out):
                      ("room-edge-cards", lambda: oval_edge(600, 400)), ("room-vignette", vignette),
                      ("room-mask", oval_mask), ("room-print", felt_print),
                      ("room-print-gold", gold_print)):
-        path = out / (name + ".tga")
+        path = out / (name + ".png")
         if not name.startswith("room-"):
             raise SystemExit(f"{name}: room art must be named room-*, so it never replaces other art")
         fn().save(path)

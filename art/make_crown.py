@@ -112,7 +112,7 @@ def crown(size=64, tilt=TILT):
 
 def main(out):
     os.makedirs(out, exist_ok=True)
-    crown().save(os.path.join(out, "crown.tga"))
+    crown().save(os.path.join(out, "crown.png"))
     a = math.radians(TILT)
     print("size %.1f, centre from the ring's centre: x %.1f, y %.1f" % (SIZE, -REACH * math.sin(a), REACH * math.cos(a)))
 

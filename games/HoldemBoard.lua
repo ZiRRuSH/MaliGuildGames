@@ -408,7 +408,7 @@ function holdem.Board(parent)
     board.slider:SetOrientation("HORIZONTAL")
     board.slider:SetSize(70, 18)
     board.slider:SetPoint("TOPLEFT", 156, -2)
-    board.slider:SetThumbTexture(style.MEDIA .. "cards\\knob")
+    board.slider:SetThumbTexture(ns.parts.File(style.MEDIA .. "cards\\knob"))
     board.slider:SetValueStep(1)
     if board.slider.SetObeyStepOnDrag then board.slider:SetObeyStepOnDrag(true) end
     board.slider:EnableMouse(true)

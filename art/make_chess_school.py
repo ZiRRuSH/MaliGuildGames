@@ -253,7 +253,7 @@ def tinted(alpha, color, k=1.0):
 
 def shapes(root, kind):
     def layer(name):
-        return Image.open(os.path.join(root, "media", "chess", f"staunton-{kind}-{name}.tga")).convert("RGBA").getchannel("A")
+        return Image.open(os.path.join(root, "media", "chess", f"staunton-{kind}-{name}.png")).convert("RGBA").getchannel("A")
     fill, line = layer("fill"), layer("line")
     box = Image.fromarray(np.maximum(np.asarray(fill), np.asarray(line))).getbbox()
     return fill.crop(box), line.crop(box)
@@ -306,13 +306,13 @@ def main(root):
         if old.startswith("arrow-"):
             os.remove(os.path.join(modern, old))
     for name, img in arrow_art().items():
-        save(img, os.path.join(modern, name + ".tga"))
-    save(teach_glow(), os.path.join(modern, "teach-glow.tga"))
-    save(teach_frame(), os.path.join(modern, "teach-frame.tga"))
-    save(teach_bloom(), os.path.join(modern, "teach-bloom.tga"))
-    save(medal(root, "king", legend=True), os.path.join(school, "medal-kibitz.tga"))
+        save(img, os.path.join(modern, name + ".png"))
+    save(teach_glow(), os.path.join(modern, "teach-glow.png"))
+    save(teach_frame(), os.path.join(modern, "teach-frame.png"))
+    save(teach_bloom(), os.path.join(modern, "teach-bloom.png"))
+    save(medal(root, "king", legend=True), os.path.join(school, "medal-kibitz.png"))
     for kind in ("pawn", "knight", "bishop", "rook", "queen"):
-        save(medal(root, kind), os.path.join(school, f"badge-{kind}.tga"))
+        save(medal(root, kind), os.path.join(school, f"badge-{kind}.png"))
     print("chess school art ->", modern, school)
 
 

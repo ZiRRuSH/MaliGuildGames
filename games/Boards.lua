@@ -89,6 +89,7 @@ local TILE, WHOLE_WIDTH, WHOLE_HEIGHT = 256, 512, 256
 
 -- Repeat a tile across a texture. A client that won't wrap gets it stretched.
 local function Tile(texture, path, width, height)
+    path = ns.parts.File(path)
     if pcall(texture.SetTexture, texture, path, "REPEAT", "REPEAT") then
         texture:SetTexCoord(0, width / TILE, 0, height / TILE)
     else

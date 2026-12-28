@@ -69,11 +69,11 @@ def dim(size=128):
 def main(out_dir):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    save(rays(), out / "rays.tga")
-    save(glow(), out / "glow.tga")
-    save(star(), out / "star.tga")
-    save(dim(), out / "dim.tga", rgb=0)
-    save(np.ones((8, 8), np.float32), out / "piece.tga")
+    save(rays(), out / "rays.png")
+    save(glow(), out / "glow.png")
+    save(star(), out / "star.png")
+    save(dim(), out / "dim.png", rgb=0)
+    save(np.ones((8, 8), np.float32), out / "piece.png")
 
 
 if __name__ == "__main__":

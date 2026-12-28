@@ -58,7 +58,7 @@ def sheet(shown, drawn):
         draw.text((gx + pad, gy + baseline), ch, font=font, fill=(255, 255, 255, 255), anchor="ls",
                   stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
     name = f"glyphs-{shown}"
-    img.save(ADDON / "media/cards" / (name + ".tga"))
+    img.save(ADDON / "media/cards" / (name + ".png"))
     return name, height, cell_h, pad, top, places
 
 
@@ -99,7 +99,7 @@ def chalk_sheet(shown, drawn, chars):
     img = Image.new("RGBA", (SHEET_W, height), (255, 255, 255, 0))
     img.putalpha(alpha)
     name = f"chalk-{shown}"
-    img.save(ADDON / "media/cards" / (name + ".tga"))
+    img.save(ADDON / "media/cards" / (name + ".png"))
     letters = {}
     for ch, variant, gx, gy, w, advance in places:
         if variant == 0:

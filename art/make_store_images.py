@@ -113,9 +113,9 @@ class Canvas:
     def avatar(self, name, x, y, size):
         color = CLASS.get(name, (200, 200, 200))
         self.icon("disc", x + size / 2, y + size / 2, size, TOKEN_DARK)
-        self.tint(MEDIA / "letters" / "token-ring.tga", x + size / 2, y + size / 2, size, color)
+        self.tint(MEDIA / "letters" / "token-ring.png", x + size / 2, y + size / 2, size, color)
         letter = name[0].lower()
-        self.tint(MEDIA / "letters" / f"letter-{letter}.tga", x + size / 2, y + size / 2, size, color)
+        self.tint(MEDIA / "letters" / f"letter-{letter}.png", x + size / 2, y + size / 2, size, color)
 
     def empty_seat(self, x, y, size):
         self.icon("ring", x + size / 2, y + size / 2, size, (120, 112, 140))
@@ -251,9 +251,9 @@ LETTERS = {"k": "king", "q": "queen", "r": "rook", "b": "bishop", "n": "knight",
 def piece(c, folder, name, white, x, y, size, edge):
     base = MEDIA / folder
     if not white:
-        c.tint(base / f"{name}-glow.tga", x, y, size, edge, 0.7)
-    c.tint(base / f"{name}-fill.tga", x, y, size, WHITE_FILL if white else BLACK_FILL)
-    c.tint(base / f"{name}-line.tga", x, y, size, WHITE_LINE if white else edge)
+        c.tint(base / f"{name}-glow.png", x, y, size, edge, 0.7)
+    c.tint(base / f"{name}-fill.png", x, y, size, WHITE_FILL if white else BLACK_FILL)
+    c.tint(base / f"{name}-line.png", x, y, size, WHITE_LINE if white else edge)
 
 
 def move_list(c, x, y, w, h, sans, figurine_set):
@@ -278,7 +278,7 @@ def move_list(c, x, y, w, h, sans, figurine_set):
                 c.rect(cx, ry, column - 2, 18, fill=ACCENT, alpha=41)
             tx = cx + 4
             if san[0] in SAN_PIECES:
-                c.tint(MEDIA / "chess" / f"{figurine_set}-{SAN_PIECES[san[0]]}-fill.tga", tx + 7, ry + 8.5, 15, color)
+                c.tint(MEDIA / "chess" / f"{figurine_set}-{SAN_PIECES[san[0]]}-fill.png", tx + 7, ry + 8.5, 15, color)
                 tx += 15
                 san = san[1:]
             c.text(tx, ry + 9, san, 11, color, anchor="lm")

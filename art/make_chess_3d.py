@@ -78,7 +78,7 @@ def sets(out, keys):
                 img = sets3d.piece_image(key, side, name, 128)
                 if side == "black" and key in HALO_SETS:
                     img = halo(img)
-                img.save(out / f"{key}-{side}-{name}.tga")
+                img.save(out / f"{key}-{side}-{name}.png")
         print("set", key, "at", sets3d.ZOOM[key])
 
 
@@ -86,7 +86,7 @@ def fantasy(out):
     fantasy3d.RENDERER, fantasy3d.RAW = renderer("mini3d", ["-fopenmp"]), BUILD / "fantasy"
     pieces, zoom = fantasy3d.build()
     for (side, name), img in pieces.items():
-        img.save(out / f"fantasy-{side}-{name}.tga")
+        img.save(out / f"fantasy-{side}-{name}.png")
     print("set fantasy at", round(zoom, 4))
 
 
@@ -94,13 +94,13 @@ def boards(out):
     boards3d.RENDERER = renderer()
     for key in SURFACES:
         atlas, rim, stud = boards3d.build(key, BUILD)
-        atlas.save(out / f"board-{key}.tga")
-        rim.convert("RGBA").save(out / f"rim-{key}.tga")
-        parts = Image.open(out / f"parts-{key}.tga").convert("RGBA")
+        atlas.save(out / f"board-{key}.png")
+        rim.convert("RGBA").save(out / f"rim-{key}.png")
+        parts = Image.open(out / f"parts-{key}.png").convert("RGBA")
         parts.paste(Image.new("RGBA", (64, 64), (0, 0, 0, 0)), (0, 192))
         parts.alpha_composite(stud, (0, 192))
-        parts.save(out / f"parts-{key}.tga")
-        sheets3d.sheet(key).save(out / f"sheet-{key}.tga")
+        parts.save(out / f"parts-{key}.png")
+        sheets3d.sheet(key).save(out / f"sheet-{key}.png")
         print("board", key)
 
 

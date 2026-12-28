@@ -65,7 +65,7 @@ def export(out):
     def save(mask, name):
         image = Image.new("RGBA", (SIZE, SIZE), (255, 255, 255, 0))
         image.putalpha(small(mask))
-        image.save(out / f"{name}.tga")
+        image.save(out / f"{name}.png")
     for letter in LETTERS:
         save(letter_mask(letter, 0.48), "letter-" + letter.lower())
     save(letter_mask("?", 0.48), "letter-unknown")

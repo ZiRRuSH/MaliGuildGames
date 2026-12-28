@@ -91,12 +91,12 @@ def joker(parts, deck, big, w):
 
 def load(folder):
     folder = Path(folder)
-    parts = {name: Image.open(folder / f"{name}.tga").convert("RGBA")
+    parts = {name: Image.open(folder / f"{name}.png").convert("RGBA")
              for name in ("face", "layers-a", "layers-b", "glow")}
     for name in ("card-rim", "card-frame"):
-        parts[name] = Image.open(folder / f"{name}.tga").convert("RGBA").crop((64, 38, 192, 218))
+        parts[name] = Image.open(folder / f"{name}.png").convert("RGBA").crop((64, 38, 192, 218))
     for deck in DECKS:
-        parts["back-" + deck] = Image.open(folder / f"back-{deck}.tga").crop((64, 38, 192, 218))
+        parts["back-" + deck] = Image.open(folder / f"back-{deck}.png").crop((64, 38, 192, 218))
     return parts
 
 

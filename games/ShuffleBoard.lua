@@ -71,9 +71,10 @@ local BEADS = { step = 15, size = 1.08, gap = 40, rod = { 0.76, 0.6, 0.32 }, dim
 local THROW = { chillAngle = 0.15, chillSpeed = 0.005, rise = 1.4, band = 0.15, sweet = 0.05, low = -0.22,
     top = physics.TOP, reach = 0.2, fade = 0.25 }
 
--- The bar climbs green and comes back blue; the Throw button takes the swing's colour.
+-- The bar shows the flavor's colour sweep up to 100% and warning orange past it.
+-- Clutch's way back is a dark, greyer copy of the sweep, and Release! takes its colour.
 local METER = {
-    climb = { 0.55, 0.8, 0.45 }, back = { 0.25, 0.55, 1 }, track = { 0.16, 0.14, 0.2 },
+    warn = { 0.95, 0.44, 0.2 }, track = { 0.16, 0.14, 0.2 },
     words = { "Throw", "Power!", "Release!" },
     buttons = { kit.GO, { 0.6, 0.37, 0.07 }, { 0.13, 0.29, 0.6 } },
 }
@@ -590,7 +591,19 @@ function shuffle.Board(parent)
     power.track = Bar(0, METER.track[1], METER.track[2], METER.track[3], 1)
     power.track:SetPoint("BOTTOMLEFT", 12, BAR)
     power.track:SetSize(TRACK_W, BAR_H)
-    power.fill = Bar(1, 1, 1, 1, 1)
+    power.slices = {}
+    for x = 0, TRACK_W - 1, 2 do
+        local slice = power:CreateTexture(nil, "ARTWORK", nil, 1)
+        slice.mid = 12 + x + 1
+        slice:SetPoint("BOTTOMLEFT", 12 + x, BAR)
+        slice:SetSize(math.min(2, TRACK_W - x), BAR_H)
+        power.slices[#power.slices + 1] = slice
+    end
+    power.cover = Bar(2, METER.track[1], METER.track[2], METER.track[3], 1)
+    power.glow = power:CreateTexture(nil, "ARTWORK", nil, 4)
+    parts.Art(power.glow, style.MEDIA .. "cards\\room-glow")
+    power.glow:SetSize(72, 38)
+    power.tip = Bar(5, 1, 0.98, 0.95, 0.9)
     power.shade = power:CreateTexture(nil, "ARTWORK", nil, 3)
     parts.Art(power.shade, MEDIA .. "meter")
     power.shade:Hide()
@@ -1120,7 +1133,42 @@ function shuffle.Board(parent)
         texture:SetSize(math.max(1, x1 - x0), height)
     end
 
-    -- The bar: Chill's power, or Clutch's needle climbing green and coming back blue
+    -- Lays the sweep for this mode and way, once per change: the colours stay put
+    -- and a cover in the track's colour hides what isn't filled.
+    local function PaintSweep(p, clutch, back)
+        local key = (clutch and "clutch" or "chill") .. (back and " back" or "")
+        if p.sweepKey == key then return end
+        p.sweepKey = key
+        local stops = parts.SweepColors()
+        local zero, full = Along(0, clutch), Along(1, clutch)
+        p.sweepStops, p.sweepZero, p.sweepFull = stops, zero, full
+        for _, slice in ipairs(p.slices) do
+            local c = slice.mid >= full and METER.warn or parts.SweepAt(stops, (slice.mid - zero) / (full - zero))
+            if back then c = parts.SweepGray(c, METER.track, 0.42) end
+            slice:SetColorTexture(c[1], c[2], c[3], 1)
+            slice:SetShown(slice.mid >= zero)
+        end
+        p.release = parts.SweepGray(parts.SweepAt(stops, 0.3), METER.track, 0.62)
+    end
+
+    -- Uncovers the bar up to x; the glow (and Chill's light tip) sit at the edge.
+    local function Fill(p, x, glow, tip)
+        local right = 12 + TRACK_W
+        p.cover:SetShown(x < right)
+        Span(p.cover, x, right, BAR, BAR_H)
+        p.glow:SetShown(glow)
+        p.tip:SetShown(tip)
+        if glow then
+            local c = x >= p.sweepFull and METER.warn
+                or parts.SweepAt(p.sweepStops, (x - p.sweepZero) / (p.sweepFull - p.sweepZero))
+            p.glow:SetVertexColor(c[1], c[2], c[3], 0.6)
+            p.glow:ClearAllPoints()
+            p.glow:SetPoint("CENTER", p, "BOTTOMLEFT", x, BAR + BAR_H / 2)
+        end
+        if tip then Span(p.tip, math.max(12, x - 1), math.max(12, x - 1) + 2, BAR, BAR_H) end
+    end
+
+    -- The bar: Chill's power, or Clutch's needle climbing and coming back
     -- through the colours round the mark, with the reading on the bar itself.
     function board:PaintPower()
         local p = self.power
@@ -1150,10 +1198,9 @@ function shuffle.Board(parent)
             Span(p.needle, at - 1.5, at + 1.5, BAR - 4, BAR_H + 8)
             Span(p.needleEdge, at - 2.5, at + 2.5, BAR - 5, BAR_H + 10)
             local reach = back and needle or (amount or 0)
-            local color = back and METER.back or METER.climb
-            p.fill:SetColorTexture(color[1], color[2], color[3], 0.95)
-            p.fill:SetShown(swing ~= nil and reach > 0)
-            Span(p.fill, zero, Along(Clamp(reach, 0, THROW.top), true), BAR, BAR_H)
+            PaintSweep(p, true, back)
+            local lit = swing ~= nil and reach > 0
+            Fill(p, lit and Along(Clamp(reach, 0, THROW.top), true) or 12, lit and not back, false)
             if back then
                 local set = Along(swing.power, true)
                 Span(p.notchEdge, set - 2.5, set + 2.5, BAR - 4, BAR_H + 8)
@@ -1162,10 +1209,9 @@ function shuffle.Board(parent)
             word = not swing and 1 or (back and 3 or 2)
         else
             amount = self.power01
-            local over = math.max(0, amount - 1) / (THROW.top - 1)
-            p.fill:SetColorTexture(0.4 + 0.55 * over, 0.74 - 0.3 * over, 0.36 - 0.16 * over, 1)
-            p.fill:Show()
-            Span(p.fill, 12, Along(amount), BAR, BAR_H)
+            PaintSweep(p, false, false)
+            local lit = amount > 0
+            Fill(p, Along(Clamp(amount, 0, THROW.top)), lit, lit)
             word = 1
         end
         if mine and not self.locked then
@@ -1176,11 +1222,15 @@ function shuffle.Board(parent)
             p.value:SetText(mine and amount and (math.floor(Clamp(amount, 0, THROW.top) * 100 + 0.5) .. "%") or "")
         end
         local throw = self.throw
+        local fill = word == 3 and p.release or METER.buttons[word]
         if throw.word ~= word then
             if throw.word and mine then throw.popped = GetTime() end
             throw.word = word
-            throw.fillColor = METER.buttons[word]
             throw:SetLabel(METER.words[word])
+        end
+        if throw.fillColor ~= fill then
+            throw.fillColor = fill
+            throw:Refresh()
         end
         throw:SetLive(mine and self.locked and true or false)
     end
@@ -1565,6 +1615,9 @@ function shuffle.Board(parent)
     end
 
     shuffle.onPreview = function(_, seat, move) board:Preview(seat, move) end
-    parts.OnRepaint(function() board:Paint() end)
+    parts.OnRepaint(function()
+        board.power.sweepKey = nil
+        board:Paint()
+    end)
     return board
 end

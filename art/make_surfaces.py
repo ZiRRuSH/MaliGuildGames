@@ -1,4 +1,4 @@
-"""Table surfaces for the card table's felt: 256x256 TGA tiles that repeat without seams,
+"""Table surfaces for the card table's felt: 256x256 PNG tiles that repeat without seams,
 or one 512x256 picture for a surface that shouldn't repeat.
 
     python3 make_surfaces.py <out folder> [--preview]
@@ -338,12 +338,12 @@ def export(out):
     out.mkdir(parents=True, exist_ok=True)
     for name, spec in SURFACES.items():
         pixels = np.clip(spec["make"](), 0, 255).astype(np.uint8)
-        Image.fromarray(pixels, "RGB").save(out / f"{name}.tga")
+        Image.fromarray(pixels, "RGB").save(out / f"{name}.png")
 
 
 def swatch(out, name, width=292, height=208):
     """The surface as the felt draws it: tiled, or one picture cropped to fit."""
-    tile = Image.open(out / f"{name}.tga").convert("RGBA")
+    tile = Image.open(out / f"{name}.png").convert("RGBA")
     image = Image.new("RGBA", (width, height))
     if SURFACES[name].get("whole"):
         image.alpha_composite(tile.crop((0, 0, width, height)))

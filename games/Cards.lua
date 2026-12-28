@@ -512,7 +512,7 @@ function cards.Table(parent, width, height, studSize)
     -- without one, the surround paints them over in the window's colour.
     if cards.CanMask() then
         tbl.mask = tbl:CreateMaskTexture()
-        tbl.mask:SetTexture(MEDIA .. "room-mask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        tbl.mask:SetTexture(ns.parts.File(MEDIA .. "room-mask"), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
         tbl.mask:SetAllPoints(tbl.felt)
         tbl.felt:AddMaskTexture(tbl.mask)
     end
@@ -775,6 +775,7 @@ end
 
 local function Repeat(texture, path, width, height, size, left, top)
     left, top = left or 0, top or 0
+    path = ns.parts.File(path)
     if pcall(texture.SetTexture, texture, path, "REPEAT", "REPEAT") then
         texture:SetTexCoord(-left / size, (width - left) / size, -top / size, (height - top) / size)
     else

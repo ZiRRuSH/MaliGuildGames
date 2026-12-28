@@ -259,6 +259,7 @@ chess.layout = { sideX = SIDE_X, sideW = SIDE_W, plaques = { top = 30, bottom = 
 chess.Modern = function(name) return style.MEDIA .. "chess\\modern\\" .. name end
 
 local function Repeat(texture, path, width, height, tile)
+    path = parts.File(path)
     if pcall(texture.SetTexture, texture, path, "REPEAT", "REPEAT") then
         texture:SetTexCoord(0, width / tile, 0, height / tile)
     else
@@ -1072,7 +1073,7 @@ function chess.Board(parent)
         end
         local tint = string.format("%d:%d:%d", math.floor(color[1] * 255), math.floor(color[2] * 255), math.floor(color[3] * 255))
         local function Figure(letter)
-            local path = style.MEDIA .. "chess\\" .. ns.GameOption("chess", "pieces") .. "-" .. NAMES[letter:lower()] .. "-fill"
+            local path = ns.parts.File(style.MEDIA .. "chess\\" .. ns.GameOption("chess", "pieces") .. "-" .. NAMES[letter:lower()] .. "-fill")
             return "|T" .. path .. ":15:15:0:1:64:64:0:64:0:64:" .. tint .. "|t"
         end
         return (san:gsub("^([KQRBN])", Figure):gsub("=([QRBN])", function(letter) return "=" .. Figure(letter) end))

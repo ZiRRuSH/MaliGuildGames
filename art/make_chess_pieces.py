@@ -403,7 +403,7 @@ def export(out):
             for kind, mask in (("fill", fill), ("line", edge)):
                 image = Image.new("RGBA", (64, 64), (255, 255, 255, 0))
                 image.putalpha(mask.resize((64, 64), Image.LANCZOS))
-                image.save(out / f"chess-{style}-{name}-{kind}.tga")
+                image.save(out / f"chess-{style}-{name}-{kind}.png")
 
 
 def export_game(out):
@@ -422,7 +422,7 @@ def export_game(out):
             for kind, mask in (("fill", fill), ("line", edge), ("glow", glow)):
                 image = Image.new("RGBA", (64, 64), (255, 255, 255, 0))
                 image.putalpha(mask.resize((64, 64), Image.LANCZOS))
-                image.save(out / f"{style}-{name}-{kind}.tga")
+                image.save(out / f"{style}-{name}-{kind}.png")
 
 
 GAME = {
@@ -435,7 +435,7 @@ def game_piece(out, style, name, white, size):
     """A piece as the game draws it, from the exported layers."""
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     def layer(kind):
-        return Image.open(out / f"{style}-{name}-{kind}.tga").getchannel("A").resize((size, size), Image.LANCZOS)
+        return Image.open(out / f"{style}-{name}-{kind}.png").getchannel("A").resize((size, size), Image.LANCZOS)
     if not white:
         image.alpha_composite(tint(layer("glow"), GAME["edge"], 0.7))
     image.alpha_composite(tint(layer("fill"), GAME["white_fill" if white else "black_fill"]))

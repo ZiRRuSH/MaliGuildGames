@@ -24,6 +24,67 @@ local world = {
     guilds = {},
 }
 
+-- Every picture the addon asks for, from any client, for the PNG checks at the end.
+local pictures = {}
+local function Picture(path, how)
+    if type(path) == "string" then
+        pictures[path] = pictures[path] or {}
+        pictures[path][how or "plain"] = true
+    end
+end
+
+-- A PNG read straight from disk: its size and an RGBA lookup, top row first.
+local function ReadPNG(path)
+    local file = io.open(path, "rb")
+    if not file then return nil end
+    local data = file:read("a")
+    file:close()
+    local function U32(at)
+        local a, b, c, d = data:byte(at, at + 3)
+        return ((a * 256 + b) * 256 + c) * 256 + d
+    end
+    local width, height = U32(17), U32(21)
+    local channels = data:byte(26) == 6 and 4 or 3
+    local chunks, at = {}, 9
+    while at < #data do
+        local length = U32(at)
+        if data:sub(at + 4, at + 7) == "IDAT" then chunks[#chunks + 1] = data:sub(at + 8, at + 7 + length) end
+        at = at + 12 + length
+    end
+    local raw = zlib.decompress(table.concat(chunks))
+    local stride = width * channels
+    local rows, prev, pos = {}, {}, 1
+    for i = 1, stride do prev[i] = 0 end
+    for y = 1, height do
+        local filter = raw:byte(pos)
+        local row = { raw:byte(pos + 1, pos + stride) }
+        pos = pos + stride + 1
+        for i = 1, stride do
+            local left = i > channels and row[i - channels] or 0
+            local up = prev[i]
+            local value = row[i]
+            if filter == 1 then
+                value = value + left
+            elseif filter == 2 then
+                value = value + up
+            elseif filter == 3 then
+                value = value + math.floor((left + up) / 2)
+            elseif filter == 4 then
+                local corner = i > channels and prev[i - channels] or 0
+                local guess = left + up - corner
+                local pa, pb, pc = math.abs(guess - left), math.abs(guess - up), math.abs(guess - corner)
+                value = value + ((pa <= pb and pa <= pc) and left or (pb <= pc and up or corner))
+            end
+            row[i] = value % 256
+        end
+        rows[y], prev = row, row
+    end
+    return width, height, function(col, line)
+        local row, i = rows[line + 1], col * channels
+        return row[i + 1], row[i + 2], row[i + 3], channels == 4 and row[i + 4] or 255
+    end
+end
+
 local function After(delay, fn, owner)
     owner.timers[#owner.timers + 1] = { at = now + delay, fn = fn }
 end
@@ -140,7 +201,12 @@ local frameMethods = {
     end,
     SetFontObject = function(self, object) if object then self.font = "Fonts\\FRIZQT__.TTF" end end,
     GetText = function(self) return self.text end,
-    SetText = function(self, text) self.text = text end,
+    SetText = function(self, text)
+        self.text = text
+        if type(text) == "string" and text:find("|T", 1, true) then
+            for path in text:gmatch("|T([^:|]+)") do Picture(path, "inline") end
+        end
+    end,
     GetFontString = function(self)
         if not self.fontString then
             self.fontString = NewFrame(self.client, "FontString", self)
@@ -229,9 +295,13 @@ local frameMethods = {
     Clear = function(self) self.lines = {} end,
     SetChecked = function(self, on) self.checked = on end,
     SetTexture = function(self, texture, wrap, _, filter)
+        Picture(texture, self.kind == "MaskTexture" and "mask" or wrap == "REPEAT" and "repeat" or nil)
         if filter and world.noFilter then error("this client takes no filter") end
         if wrap == "REPEAT" and world.noWrap then error("this client won't wrap") end
-        self.texture, self.wrap, self.filter = texture, wrap, filter
+        -- Tests name the picture; the PNG checks at the end look at the full path.
+        self.picture = texture
+        self.texture = type(texture) == "string" and (texture:gsub("%.png$", "")) or texture
+        self.wrap, self.filter = wrap, filter
     end,
     SetTexCoord = function(self, ...) self.coords = { ... } end,
     SetAlpha = function(self, alpha) self.alpha = alpha end,
@@ -251,6 +321,10 @@ local frameMethods = {
     GetThumbTexture = function(self)
         self.thumb = self.thumb or NewFrame(self.client, "Texture", self)
         return self.thumb
+    end,
+    SetThumbTexture = function(self, texture)
+        Picture(texture, "thumb")
+        self:GetThumbTexture().texture = type(texture) == "string" and (texture:gsub("%.png$", "")) or texture
     end,
     HasFocus = function(self) return self.focused == true end,
     SetFocus = function(self)
@@ -2706,7 +2780,7 @@ Test("every piece set and board is complete", function()
     for _, set in ipairs(sets) do
         for _, piece in ipairs({ "king", "queen", "rook", "bishop", "knight", "pawn" }) do
             for _, layer in ipairs({ "fill", "line", "glow" }) do
-                local file = io.open(ROOT .. "media/chess/" .. set[1] .. "-" .. piece .. "-" .. layer .. ".tga", "rb")
+                local file = io.open(ROOT .. "media/chess/" .. set[1] .. "-" .. piece .. "-" .. layer .. ".png", "rb")
                 Check(file, "missing " .. set[1] .. "-" .. piece .. "-" .. layer)
                 file:close()
             end
@@ -3256,7 +3330,8 @@ Test("chess Modern: every texture each board and set draws is in the addon", fun
             if path and path:sub(1, #media) == media and not known[path] then
                 known[path] = true
                 checked = checked + 1
-                local file = io.open(ROOT .. "media/" .. path:sub(#media + 1):gsub("\\", "/") .. ".tga", "rb")
+                local rel = path:sub(#media + 1):gsub("\\", "/")
+                local file = io.open(ROOT .. "media/" .. rel .. (rel:find("^icons/") and ".tga" or ".png"), "rb")
                 if file then file:close() else missing[#missing + 1] = path:sub(#media + 1) end
             end
         end
@@ -3274,18 +3349,12 @@ Test("chess Modern: every texture each board and set draws is in the addon", fun
     Check(#missing == 0, "missing: " .. table.concat(missing, ", "))
 end)
 
--- A piece's texture, top row first: alpha by row, read straight from the TGA.
+-- A piece's texture, top row first: the first row with any real alpha.
 local function TopRow(path)
-    local file = assert(io.open(path, "rb"))
-    local data = file:read("a")
-    file:close()
-    local width, height = data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
-    local topFirst = math.floor(data:byte(18) / 32) % 2 == 1
-    local start = 19 + data:byte(1)
+    local width, height, At = assert(ReadPNG(path))
     for i = 0, height - 1 do
-        local stored = topFirst and i or height - 1 - i
         for x = 0, width - 1 do
-            if data:byte(start + (stored * width + x) * 4 + 3) > 38 then return i, height end
+            if select(4, At(x, i)) > 38 then return i, height end
         end
     end
     return height, height
@@ -3301,7 +3370,7 @@ Test("chess Modern: every piece of every set stands inside its square", function
     for _, set in ipairs(CHESS_SETS) do
         for _, side in ipairs({ "white", "black" }) do
             for _, name in ipairs({ "king", "queen", "rook", "bishop", "knight", "pawn" }) do
-                local top, height = TopRow(ROOT .. "media/chess/modern/" .. set .. "-" .. side .. "-" .. name .. ".tga")
+                local top, height = TopRow(ROOT .. "media/chess/modern/" .. set .. "-" .. side .. "-" .. name .. ".png")
                 local reach = lift + (height - top) / height * size
                 if reach > square then over[#over + 1] = string.format("%s %s %s %+.1f", set, side, name, reach - square) end
             end
@@ -3310,19 +3379,13 @@ Test("chess Modern: every piece of every set stands inside its square", function
     Check(#over == 0, "past the top of the square: " .. table.concat(over, ", "))
 end)
 
--- A piece's coverage, read straight from its TGA: covered(x, y) for x, y from 0 to 1, top left first.
+-- A piece's coverage, read from its PNG: covered(x, y) for x, y from 0 to 1, top left first.
 local function Coverage(path)
-    local file = assert(io.open(path, "rb"))
-    local data = file:read("a")
-    file:close()
-    local width, height = data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
-    local topFirst = math.floor(data:byte(18) / 32) % 2 == 1
-    local start = 19 + data:byte(1)
+    local width, height, At = assert(ReadPNG(path))
     return function(x, y)
         local col, row = math.floor(x * width), math.floor(y * height)
         if col < 0 or row < 0 or col >= width or row >= height then return false end
-        local stored = topFirst and row or height - 1 - row
-        return data:byte(start + (stored * width + col) * 4 + 3) > 38
+        return select(4, At(col, row)) > 38
     end
 end
 
@@ -3397,7 +3460,7 @@ Test("chess Modern: teaching arrows start and end clear of every set's pieces, w
         for _, set in ipairs(CHESS_SETS) do
             for _, side in ipairs({ "white", "black" }) do
                 table.insert(covers[letter], { label = set .. " " .. side .. " " .. name,
-                    at = Coverage(ROOT .. "media/chess/modern/" .. set .. "-" .. side .. "-" .. name .. ".tga") })
+                    at = Coverage(ROOT .. "media/chess/modern/" .. set .. "-" .. side .. "-" .. name .. ".png") })
             end
         end
     end
@@ -3467,13 +3530,17 @@ Test("chess Modern: an arrow into an empty square ends inside it, and even a one
     Check(#problems == 0, #problems .. " problems:\n      " .. table.concat(problems, "\n      ", 1, math.min(#problems, 12)))
 end)
 
--- A TGA's width and height, from its header.
-local function TgaSize(path)
+-- A PNG's width and height, from its header.
+local function PngSize(path)
     local file = io.open(path, "rb")
     if not file then return nil end
-    local data = file:read(18)
+    local data = file:read(24)
     file:close()
-    return data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
+    local function U32(at)
+        local a, b, c, d = data:byte(at, at + 3)
+        return ((a * 256 + b) * 256 + c) * 256 + d
+    end
+    return U32(17), U32(21)
 end
 
 Test("chess Modern: teaching arrows lie over the pieces, each drawn whole from art the board can find", function()
@@ -3496,7 +3563,7 @@ Test("chess Modern: teaching arrows lie over the pieces, each drawn whole from a
     end
     local wrong = {}
     for name, size in pairs(want) do
-        local w, h = TgaSize(ROOT .. "media/chess/modern/" .. name .. ".tga")
+        local w, h = PngSize(ROOT .. "media/chess/modern/" .. name .. ".png")
         if w ~= size[1] or h ~= size[2] then
             wrong[#wrong + 1] = string.format("%s is %s, wants %dx%d", name, w and (w .. "x" .. h) or "missing", size[1], size[2])
         end
@@ -4211,17 +4278,10 @@ Test("chess school: nothing in the panel or on the plaques overlaps or leaves it
     -- The inside the panel keeps to really is inside the frame, on every board: map its edges
     -- back into the tray art and check they land on the dark field, not the bright frame.
     for _, surface in ipairs(CHESS_SURFACES) do
-        local file = assert(io.open(ROOT .. "media/chess/modern/parts-" .. surface .. ".tga", "rb"))
-        local data = file:read("a")
-        file:close()
-        local width, height = data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
-        local topFirst = math.floor(data:byte(18) / 32) % 2 == 1
-        local start = 19 + data:byte(1)
+        local width, height, At = assert(ReadPNG(ROOT .. "media/chess/modern/parts-" .. surface .. ".png"))
         local function Lum(u, v)
-            local col, row = math.floor(u * width), math.floor(v * height)
-            local stored = topFirst and row or height - 1 - row
-            local at = start + (stored * width + col) * 4
-            return 0.0722 * data:byte(at) + 0.7152 * data:byte(at + 1) + 0.2126 * data:byte(at + 2)
+            local r, g, b = At(math.floor(u * width), math.floor(v * height))
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
         end
         local l, t, r, b = L.sideX - 6, 86, L.sideX + L.sideW + 6, 498
         -- The panel's nine pieces: corners of 32 texels at the trays' scale.
@@ -6507,7 +6567,7 @@ Test("holdem: the room, table and deck options repaint the table", function()
         local path = f.kind == "Texture" and type(f.texture) == "string" and f.texture
         if path and path:find("^Interface\\AddOns\\MaliGuildGames\\") then
             local file = ROOT .. path:gsub("^Interface\\AddOns\\MaliGuildGames\\", ""):gsub("\\", "/")
-            local handle = io.open(file .. ".tga", "rb") or io.open(file, "rb")
+            local handle = io.open(file .. ".png", "rb") or io.open(file .. ".tga", "rb") or io.open(file, "rb")
             if handle then handle:close() else missing[#missing + 1] = path end
         end
         if f.kind == "FontString" and type(f.font) == "string" and f.font:find("MaliGuildGames") then
@@ -10505,11 +10565,8 @@ Test("finale: the glow's ring sits on the plaque's edge all the way round", func
     local point = fx.glow.points[#fx.glow.points]
     Check(point[1] == "CENTER" and point[2] == plaque and point[3] == "CENTER" and (point[4] or 0) == 0
         and (point[5] or 0) == 0, "the glow isn't centred on the plaque")
-    local file = io.open(ROOT .. "media/result/glow.tga", "rb")
-    local data = file:read("a")
-    file:close()
-    local width, height = data:byte(13) + data:byte(14) * 256, data:byte(15) + data:byte(16) * 256
-    local function Alpha(x, y) return data:byte(19 + (y * width + x) * 4 + 3) end
+    local width, height, At = assert(ReadPNG(ROOT .. "media/result/glow.png"))
+    local function Alpha(x, y) return select(4, At(x, y)) end
     local function Ring(count, at)
         local best, first, last = -1
         for i = 0, count - 1 do
@@ -11144,6 +11201,62 @@ Test("shuffleboard guild table: rounds with 15% of messages lost still agree eve
     Check(Saved(clients[2]) == Saved(a), "the table split")
 end)
 
+Test("shuffleboard: the power bar uncovers the flavor's sweep, warning orange past 100%, greyer on Clutch's way back", function()
+    local a = Client("Mali Gnosis")
+    a:Login()
+    Run(3)
+    math.randomseed(5)
+    a.ns.tables.CreatePractice("shuffleboard", "normal", "chill", nil, 1)
+    Run(1)
+    local board = GameBoard(a, "shuffleboard")
+    local p = board.power
+    local function Near(c, hex)
+        local want = { tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255 }
+        return math.abs(c[1] - want[1]) < 0.03 and math.abs(c[2] - want[2]) < 0.03 and math.abs(c[3] - want[3]) < 0.03
+    end
+    local first, last = p.slices[1], p.slices[#p.slices]
+    board:SetLane(100)
+    board:AimAt(960, 100)
+    board:SetPower(0.5)
+    Check(Near(first.color, "5A3AA8"), "Chill's bar doesn't start on Soulstone's sunset")
+    Check(Near(last.color, "F27033"), "past 100% isn't warning orange")
+    Check(a:Visible(p.tip) and a:Visible(p.glow) and math.abs(p.cover.w - (12 + 516 - p.sweepZero - 0.5 / 1.1 * 516)) < 1,
+        "half power doesn't uncover the bar to its edge, with a tip and glow")
+    board:SetPower(1.05)
+    local g = p.glow.vertex
+    Check(math.abs(g[1] - 0.95) < 0.01 and math.abs(g[3] - 0.2) < 0.01, "the glow isn't orange past 100%")
+    board:SetPower(0)
+    Check(not a:Visible(p.tip) and not a:Visible(p.glow), "an empty bar shows a tip or glow")
+
+    local b = Client("Ithras Grimvalor")
+    b:Login()
+    Run(3)
+    math.randomseed(5)
+    b.ns.tables.CreatePractice("shuffleboard", "normal", "clutch", nil, 1)
+    Run(1)
+    board = GameBoard(b, "shuffleboard")
+    p = board.power
+    board:SetLane(100)
+    board:AimAt(960, 100)
+    board.throw:Click()
+    Run(0.7)
+    Check(a:Visible(p.glow) and not a:Visible(p.tip), "climbing has no glow behind the needle, or an extra tip")
+    local climbing = p.slices[#p.slices // 2].color
+    local fill = board.throw.fillColor
+    Check(board.throw.label.text == "Power!" and fill[1] > fill[3], "Power! lost its colour")
+    Run(0.7)
+    board.swingCatch.scripts.OnMouseDown(board.swingCatch, "LeftButton")
+    Run(0.1)
+    local back = p.slices[#p.slices // 2].color
+    local grey = function(c) return math.max(c[1], c[2], c[3]) - math.min(c[1], c[2], c[3]) end
+    Check(not a:Visible(p.glow) and grey(back) < grey(climbing) and back[1] + back[2] + back[3] < climbing[1] + climbing[2] + climbing[3],
+        "the way back isn't a darker, greyer copy of the sweep")
+    Check(board.throw.label.text == "Release!" and board.throw.fillColor == p.release, "Release! doesn't take the way back's colour")
+    local shown = board.throw.fill.pieces[1].vertex or board.throw.fill.pieces[1].color
+    Check(shown and math.abs(shown[1] - p.release[1]) < 0.01 and math.abs(shown[3] - p.release[3]) < 0.01,
+        "the Release! button isn't painted in the way back's colour")
+end)
+
 Test("shuffleboard: Clutch Mode throws with the swing, power on the way up and the mark on the way back", function()
     local a = Client("Mali Gnosis")
     a:Login()
@@ -11298,7 +11411,7 @@ Test("shuffleboard: rooms, tables and puck sets: each choice has its art, and th
     local S = a.ns.games.shuffleboard
     local board = GameBoard(a, "shuffleboard")
     local function Exists(path)
-        local f = io.open(ROOT .. path:gsub("^Interface\\AddOns\\MaliGuildGames\\", ""):gsub("\\", "/") .. ".tga")
+        local f = io.open(ROOT .. path:gsub("^Interface\\AddOns\\MaliGuildGames\\", ""):gsub("\\", "/") .. ".png")
         if f then f:close() end
         return f ~= nil
     end
@@ -11544,6 +11657,55 @@ Test("card clocks: Spades and Hold'em warn at 15 seconds left, then tick at 10",
         local found = {}
         for _, left in ipairs(heard) do found[left] = true end
         Check(found[15] and found[10], game .. ": the clock sounded at " .. table.concat(heard, ", "))
+    end
+end)
+
+Test("pictures: every place that loads a picture builds its path with parts.File", function()
+    local kit = { ["Style.lua"] = true, ["Widgets.lua"] = true, ["Flavor.lua"] = true }
+    local inside = { ["Parts.lua"] = true, ["games/Cards.lua"] = true, ["games/Boards.lua"] = true, ["games/ChessBoard.lua"] = true }
+    local loose = {}
+    for _, name in ipairs(FILES) do
+        if not kit[name] then
+            local number = 0
+            for line in io.lines(ROOT .. name) do
+                number = number + 1
+                local loads = (line:find(":SetTexture(", 1, true) or line:find("SetTexture, ", 1, true)
+                    or line:find("SetThumbTexture(", 1, true) or line:find("SetMask(", 1, true))
+                    and not line:find("SetColorTexture", 1, true)
+                local fine = line:find("parts.File(", 1, true) or line:find("style.Icon(", 1, true)
+                    or line:find("Interface\\\\Minimap", 1, true)
+                    or (inside[name] and (line:find("texture, path", 1, true) or line:find("SetTexture(path)", 1, true)))
+                if loads and not fine then loose[#loose + 1] = name .. ":" .. number end
+            end
+        end
+    end
+    Check(#loose == 0, "pictures loaded without parts.File: " .. table.concat(loose, ", "))
+end)
+
+Test("pictures: every picture the Tavern asks for is a PNG that's really there", function()
+    local media = "Interface\\AddOns\\MaliGuildGames\\media\\"
+    local checked, wrong, ways = 0, {}, {}
+    for path, how in pairs(pictures) do
+        if path:sub(1, #media) == media then
+            checked = checked + 1
+            local rel = path:sub(#media + 1):gsub("\\", "/")
+            local file
+            if rel:find("^icons/") then
+                file = not rel:find("%.%w+$") and io.open(ROOT .. "media/" .. rel .. ".tga", "rb")
+            else
+                file = rel:find("%.png$") and io.open(ROOT .. "media/" .. rel, "rb")
+                for way in pairs(how) do ways[way] = (ways[way] or 0) + 1 end
+            end
+            if file then file:close() else wrong[#wrong + 1] = rel end
+        end
+    end
+    table.sort(wrong)
+    Check(#wrong == 0, #wrong .. " asked for without .png, or not there: " .. table.concat(wrong, ", ", 1, math.min(#wrong, 12)))
+    if not ONLY then
+        Check(checked > 200, "only " .. checked .. " pictures seen")
+        for _, way in ipairs({ "plain", "repeat", "mask", "thumb", "inline" }) do
+            Check(ways[way], "no " .. way .. " picture was ever loaded, so that way went unchecked")
+        end
     end
 end)
 

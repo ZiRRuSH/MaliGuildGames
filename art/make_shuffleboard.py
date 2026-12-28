@@ -682,7 +682,7 @@ def tables():
     os.makedirs(OUT, exist_ok=True)
     for key in ORDER:
         img = render_table(key)
-        img.save(os.path.join(OUT, f"table-{key}.tga"))
+        img.save(os.path.join(OUT, f"table-{key}.png"))
         print("table", key)
 
 
@@ -1284,7 +1284,7 @@ def puck_atlas(key):
 def pucks_all():
     os.makedirs(OUT, exist_ok=True)
     for key in SET_ORDER:
-        puck_atlas(key).save(os.path.join(OUT, f"pucks-{key}.tga"))
+        puck_atlas(key).save(os.path.join(OUT, f"pucks-{key}.png"))
         print("pucks", key)
 
 
@@ -1335,12 +1335,12 @@ def maps_all():
         fade = smooth(256 - 14, 256 - 1, np.arange(256, dtype=np.float32) + 0.5)[:, None, None]
         dark = np.array([0.055, 0.043, 0.07, 1.0], np.float32)
         m = m * (1 - fade * 0.92) + dark * (fade * 0.92)
-        Image.fromarray((m * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(OUT, f"map-{key}.tga"))
+        Image.fromarray((m * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(OUT, f"map-{key}.png"))
         # The lobby's little table: the scoring end from just short of the foul line,
         # far end up, no fade.
         mini = cv2.resize(img[: int((OUT_L - MINI_X0) * 3)], (128, 128), interpolation=cv2.INTER_AREA)
         mini[..., 3] *= smooth(128, 112, np.arange(128, dtype=np.float32) + 0.5)[:, None]
-        Image.fromarray((mini * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(OUT, f"mini-{key}.tga"))
+        Image.fromarray((mini * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(OUT, f"mini-{key}.png"))
         print("map", key)
 
 
@@ -1408,7 +1408,7 @@ def parts():
     halo = np.clip(1 - r, 0, 1) ** 2.2
     put(136, 72, np.stack([np.ones_like(halo), np.ones_like(halo), np.ones_like(halo), halo], -1))
     img = unpremultiply(atlas)
-    Image.fromarray((img * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(OUT, "parts.tga"))
+    Image.fromarray((img * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(OUT, "parts.png"))
     print("parts")
 
 
@@ -1436,7 +1436,7 @@ def meter():
     alpha = 0.95 * (1 - smooth(0.55, 1.3, u))
     img = np.zeros((8, 256, 4), np.uint8)
     img[:] = (np.clip(np.concatenate([col, alpha[:, None]], -1), 0, 1) * 255 + 0.5).astype(np.uint8)[None]
-    Image.fromarray(img, "RGBA").save(os.path.join(OUT, "meter.tga"))
+    Image.fromarray(img, "RGBA").save(os.path.join(OUT, "meter.png"))
     print("meter")
 
 
@@ -1449,7 +1449,7 @@ GLOW_BOX = [float(v) for v in re.search(r"GLOW_BOX = \{([^}]*)\}", _src).group(1
 
 def table_glow():
     gx, gy, gw, gh = GLOW_BOX
-    shape = np.asarray(Image.open(os.path.join(OUT, "table-tavern.tga")), np.float32)[..., 3] / 255
+    shape = np.asarray(Image.open(os.path.join(OUT, "table-tavern.png")), np.float32)[..., 3] / 255
     x0, y0, x1, y1 = BOX
     shape = cv2.resize(shape, (int(round(x1 - x0)), int(round(y1 - y0))), interpolation=cv2.INTER_AREA)
     canvas = np.zeros((int(gh), int(gw)), np.float32)
@@ -1466,8 +1466,8 @@ def table_glow():
         out[..., 3] = (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)
         return Image.fromarray(out, "RGBA")
     cards = os.path.join(ROOT, "media", "cards")
-    white(glow, (256, 256)).save(os.path.join(cards, "room-oval-shuffle.tga"))
-    white(edge, (512, 512)).save(os.path.join(cards, "room-edge-shuffle.tga"))
+    white(glow, (256, 256)).save(os.path.join(cards, "room-oval-shuffle.png"))
+    white(edge, (512, 512)).save(os.path.join(cards, "room-edge-shuffle.png"))
     print("glow")
 
 

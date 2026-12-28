@@ -64,7 +64,7 @@ for letter, name in NAMES.items():
     heads = {k: 0.0 for k in DIRS}
     for s in SETS:
         for side in ("white", "black"):
-            px, py = points(f"{ROOT}/media/chess/modern/{s}-{side}-{name}.tga")
+            px, py = points(f"{ROOT}/media/chess/modern/{s}-{side}-{name}.png")
             for k, u in DIRS.items():
                 tails[k] = max(tails[k], tail_reach(px, py, u))
                 heads[k] = max(heads[k], head_reach(px, py, u))

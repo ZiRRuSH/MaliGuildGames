@@ -324,12 +324,12 @@ def export(out, looks=None):
         corners = {"tl": (-RAIL, -RAIL), "tr": (W + RAIL - CORNER_SPAN, -RAIL),
                    "bl": (-RAIL, H + RAIL - CORNER_SPAN), "br": (W + RAIL - CORNER_SPAN, H + RAIL - CORNER_SPAN)}
         for key, (x0, y0) in corners.items():
-            piece(look, x0, y0, x0 + CORNER_SPAN, y0 + CORNER_SPAN, (256, 256)).save(f"{folder}/corner-{key}-rail.tga")
+            piece(look, x0, y0, x0 + CORNER_SPAN, y0 + CORNER_SPAN, (256, 256)).save(f"{folder}/corner-{key}-rail.png")
         for key, y0 in {"top": -RAIL, "bottom": H - SIDE_DOWN}.items():
             piece(look, W / 2 - SIDE_HALF, y0, W / 2 + SIDE_HALF, y0 + RAIL + SIDE_DOWN, (256, 256)).save(
-                f"{folder}/side-{key}-rail.tga")
-        piece(look, STRIP_FROM, -RAIL, STRIP_FROM + STRIP_LEN, -CUSH, (512, 64)).save(f"{folder}/strip-rail.tga")
-        sight(LOOKS[look]["sight"]).save(f"{folder}/diamond.tga")
+                f"{folder}/side-{key}-rail.png")
+        piece(look, STRIP_FROM, -RAIL, STRIP_FROM + STRIP_LEN, -CUSH, (512, 64)).save(f"{folder}/strip-rail.png")
+        sight(LOOKS[look]["sight"]).save(f"{folder}/diamond.png")
         print("look", look)
 
 

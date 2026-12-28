@@ -1,5 +1,12 @@
 # 📜 Changelog
 
+## 0.10.3
+
+**A lot lighter, and color on the shuffleboard bar.**
+
+- **About 120 MB smaller once installed.** The Tavern's art now comes as PNG instead of uncompressed TGA, which takes it from about 140 MB on disk to about 20 MB. Everything looks exactly the same.
+- **The shuffleboard power bar** now shows your flavor's color sweep, like billiards. In Chill Mode it fills to 100%, and anything past that turns warning orange. In Clutch Mode the sweep climbs with the needle. On the way back it turns into a dark, greyer copy, so the colors around the mark stand out, and the Release! button takes that color too.
+
 ## 0.10.2
 
 **Color on the billiards power bar.**

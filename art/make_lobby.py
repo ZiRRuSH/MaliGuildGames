@@ -41,10 +41,10 @@ def ring(size, inner, outer, blur):
 
 def main(out):
     os.makedirs(out, exist_ok=True)
-    footprints().save(os.path.join(out, "footprints.tga"))
+    footprints().save(os.path.join(out, "footprints.png"))
     # The halo is drawn 1.7 times the token's size; the token's edge sits at 0.59 of it.
-    ring(64, 0.5, 0.86, 3.2).save(os.path.join(out, "seat-halo.tga"))
-    ring(64, 0.84, 1.0, 0.5).save(os.path.join(out, "seat-edge.tga"))
+    ring(64, 0.5, 0.86, 3.2).save(os.path.join(out, "seat-halo.png"))
+    ring(64, 0.84, 1.0, 0.5).save(os.path.join(out, "seat-edge.png"))
 
 
 if __name__ == "__main__":

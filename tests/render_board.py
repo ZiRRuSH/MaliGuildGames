@@ -19,7 +19,9 @@ cache = {}
 def load(path):
     if path not in cache:
         rel = path.replace("\\", "/").split("MaliGuildGames/", 1)[-1]
-        f = ADDON / (rel + ".tga")
+        f = ADDON / (rel + ".png")
+        if not f.exists():
+            f = ADDON / (rel + ".tga")
         if not f.exists():
             f = ADDON / rel
         if path.endswith("WHITE8X8") or not f.exists():

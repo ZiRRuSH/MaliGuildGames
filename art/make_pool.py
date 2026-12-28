@@ -221,7 +221,7 @@ def _crackle(rng):
 
 
 def ball_sets(out):
-    """The materials for each ball set, saved as balls-<set>.tga."""
+    """The materials for each ball set, saved as balls-<set>.png."""
     u, v, z, r2 = sphere()
     inside = edge(r2)
     rad = np.sqrt(r2)
@@ -284,7 +284,7 @@ def ball_sets(out):
         atlas = Image.new("RGBA", (512, 64), (0, 0, 0, 0))
         for i, key in enumerate(("disc", "shade", "spec", "finish", "shadow")):
             atlas.alpha_composite(down(cells[key]), (i * CELL, 0))
-        atlas.save(os.path.join(out, "balls-" + name + ".tga"))
+        atlas.save(os.path.join(out, "balls-" + name + ".png"))
 
 
 # Cues -------------------------------------------------------------------------------
@@ -397,11 +397,11 @@ def main(out):
     os.makedirs(out, exist_ok=True)
     import make_pool_table
     make_pool_table.main(out)
-    balls().save(os.path.join(out, "balls.tga"))
+    balls().save(os.path.join(out, "balls.png"))
     ball_sets(out)
     for theme in CUE_THEMES:
-        cue_picture(theme).save(os.path.join(out, "cue-" + theme + ".tga"))
-    cue_shadow().save(os.path.join(out, "cue-shadow.tga"))
+        cue_picture(theme).save(os.path.join(out, "cue-" + theme + ".png"))
+    cue_shadow().save(os.path.join(out, "cue-shadow.png"))
     print("pool art ->", out)
 
 

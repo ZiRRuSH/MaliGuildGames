@@ -220,7 +220,7 @@ function pool.Board(parent)
     parts.Art(headString, TABLE .. "dash")
     headString:SetSize(1.5, H - 8)
     At(headString, FX + physics.HEAD[1], FY + 4, "TOP")
-    if pcall(headString.SetTexture, headString, TABLE .. "dash", "REPEAT", "REPEAT") then
+    if pcall(headString.SetTexture, headString, parts.File(TABLE .. "dash"), "REPEAT", "REPEAT") then
         headString:SetTexCoord(0, 1, 0, (H - 8) / 6)
     end
     headString:SetVertexColor(1, 1, 1, LINE_ALPHA)

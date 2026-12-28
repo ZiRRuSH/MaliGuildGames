@@ -537,42 +537,42 @@ def hit_mark(size=32, ss=8):
 def export(out):
     out.mkdir(parents=True, exist_ok=True)
     for style in STYLES:
-        board(style).save(out / f"board-{style}.tga")
+        board(style).save(out / f"board-{style}.png")
     body, flight = dart()
-    body.save(out / "dart.tga")
-    flight.save(out / "dart-flight.tga")
+    body.save(out / "dart.png")
+    flight.save(out / "dart-flight.png")
     base, fill, shine = dot()
-    base.save(out / "dot.tga")
-    fill.save(out / "dot-fill.tga")
-    shine.save(out / "dot-shine.tga")
-    aim_ring().save(out / "aim-ring.tga")
+    base.save(out / "dot.png")
+    fill.save(out / "dot-fill.png")
+    shine.save(out / "dot-shine.png")
+    aim_ring().save(out / "aim-ring.png")
     for style in ("mali", "fel", "arcane"):
-        board(style, lights=True).save(out / f"lights-{style}.tga")
-    backlight().save(out / "backlight.tga")
+        board(style, lights=True).save(out / f"lights-{style}.png")
+    backlight().save(out / "backlight.png")
     for room in CABINETS:
-        cabinet(room).save(out / f"cabinet-{room}.tga")
-        door(room).save(out / f"door-{room}.tga")
-    chalk_marks().save(out / "chalk-marks.tga")
-    chalk_arrow().save(out / "chalk-arrow.tga")
-    hit_mark().save(out / "hit-x.tga")
-    marker("up").save(out / "marker-up.tga")
-    marker("left").save(out / "marker-left.tga")
+        cabinet(room).save(out / f"cabinet-{room}.png")
+        door(room).save(out / f"door-{room}.png")
+    chalk_marks().save(out / "chalk-marks.png")
+    chalk_arrow().save(out / "chalk-arrow.png")
+    hit_mark().save(out / "hit-x.png")
+    marker("up").save(out / "marker-up.png")
+    marker("left").save(out / "marker-left.png")
 
 
 def preview(out, path):
-    wall = Image.open(ROOT / "media" / "surfaces" / "oak.tga").convert("RGBA")
+    wall = Image.open(ROOT / "media" / "surfaces" / "oak.png").convert("RGBA")
     sheet = Image.new("RGBA", (len(STYLES) * 340 + 20, 360), (22, 19, 28, 255))
     colors = [(230, 70, 60), (70, 140, 240), (240, 200, 70)]
     size = round(64 * 290 / 404)
-    body = Image.open(out / "dart.tga").resize((size, size), Image.LANCZOS)
-    flight = Image.open(out / "dart-flight.tga").resize((size, size), Image.LANCZOS)
+    body = Image.open(out / "dart.png").resize((size, size), Image.LANCZOS)
+    flight = Image.open(out / "dart-flight.png").resize((size, size), Image.LANCZOS)
     pin = round(14 * 290 / 404)
-    base, fill = (Image.open(out / f"dot{part}.tga").resize((pin, pin), Image.LANCZOS) for part in ("", "-fill"))
-    ring = Image.open(out / "aim-ring.tga")
+    base, fill = (Image.open(out / f"dot{part}.png").resize((pin, pin), Image.LANCZOS) for part in ("", "-fill"))
+    ring = Image.open(out / "aim-ring.png")
     for i, style in enumerate(STYLES):
         x0 = 20 + i * 340
         sheet.alpha_composite(wall.crop((0, 0, 320, 256)).resize((320, 320)), (x0, 20))
-        b = Image.open(out / f"board-{style}.tga").resize((290, 290), Image.LANCZOS)
+        b = Image.open(out / f"board-{style}.png").resize((290, 290), Image.LANCZOS)
         sheet.alpha_composite(b, (x0 + 15, 35))
         scale = 145 / SPAN
         for (r, a), color in zip(((0.6, 0), (0.6, 18), (0.08, 120)), colors):

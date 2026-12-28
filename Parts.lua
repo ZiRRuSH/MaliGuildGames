@@ -73,6 +73,14 @@ local function SweepAt(stops, t)
     local index = math.min(math.floor(spot), #stops - 2)
     return Mix(stops[index + 1], stops[index + 2], spot - index)
 end
+parts.SweepAt = SweepAt
+
+-- A dark, greyer copy of a sweep colour, keep of the way from base toward it.
+function parts.SweepGray(c, base, keep)
+    local grey = (c[1] + c[2] + c[3]) / 3
+    local muted = Mix({ grey, grey, grey }, c, 0.45)
+    return Mix(base, muted, keep)
+end
 
 -- Lays a sweep over a bar's track. The colors stay put and a cover in the
 -- track's color hides what hasn't filled yet; a thin light tip marks the edge,
@@ -147,7 +155,19 @@ end
 -- fly, which keeps thin rings and letters crisp at small sizes.
 local trilinear = true
 
+-- Our pictures ship as PNG, and the game only finds a PNG when the path says so.
+-- The kit's line icons stay TGA.
+local ICONS = style.MEDIA .. "icons\\"
+function parts.File(path)
+    if type(path) == "string" and path:sub(1, #style.MEDIA) == style.MEDIA
+        and path:sub(1, #ICONS) ~= ICONS and not path:find("%.%w+$") then
+        return path .. ".png"
+    end
+    return path
+end
+
 function parts.Art(texture, path)
+    path = parts.File(path)
     if trilinear then
         local ok = pcall(texture.SetTexture, texture, path, "CLAMP", "CLAMP", "TRILINEAR")
         if ok then

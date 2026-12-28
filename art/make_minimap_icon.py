@@ -72,10 +72,10 @@ def main(out_dir):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     image = round_icon()
-    image.resize((64, 64), Image.LANCZOS).save(out / "minimap.tga")
+    image.resize((64, 64), Image.LANCZOS).save(out / "minimap.png")
     preview(image, out / "minimap-preview.png")
     alert = alert_icon()
-    alert.resize((64, 64), Image.LANCZOS).save(out / "minimap-alert.tga")
+    alert.resize((64, 64), Image.LANCZOS).save(out / "minimap-alert.png")
     preview(alert, out / "minimap-alert-preview.png")
 
 
