@@ -30,7 +30,7 @@ local nextPing = 0
 local warnedNewer = false
 
 local function Print(message)
-    print("|cffb898eeMaliGuildGames:|r " .. message)
+    print("|cffd6cdf2m|r|cffb06cffTavern:|r " .. message)
 end
 
 local listeners = {}

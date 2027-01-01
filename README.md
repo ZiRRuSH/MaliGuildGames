@@ -5,7 +5,7 @@
 <h1 align="center">🃏 Mali's Tavern</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.10.3-8a4fd0" alt="Version 0.10.3">
+  <img src="https://img.shields.io/badge/version-0.10.4-8a4fd0" alt="Version 0.10.4">
   <img src="https://img.shields.io/badge/WoW-Forever-4a2a5e" alt="WoW Forever">
   <img src="https://img.shields.io/badge/license-MIT-1f7a45" alt="MIT license">
 </p>
@@ -170,7 +170,7 @@ Two to four players, at a board on the wall for every room.
 
 ## 🎨 Make it yours
 
-- **Flavor:** colors, text size and fonts, shared with the rest of the Mali family, in the gear menus or `/mgg flavor`. Each flavor brings its own color sweep to the billiards and shuffleboard power bars.
+- **Flavor:** colors, text size and fonts, shared with the rest of the Mali family, in the gear menus or **/mgg flavor**. Each flavor brings its own color sweep to the billiards and shuffleboard power bars.
 - **Rooms:** the Card Room, the Lounge, the Tavern, Eldritch or Celestial. Each game picks a matching table, board or cabinet unless you choose.
 - **Card tables and decks,** one of each for every room: Card Room, Lounge, Tavern, Eldritch or Celestial. They match the room you pick, or choose any room's table or deck, or a plain violet, crimson or royal felt.
 - **Each game starts in a different room,** chosen to show off the place: chess in Celestial, darts in Eldritch, shuffleboard in the Lounge, Spades in the Tavern, and so on. Change any of them in the gear menu.
@@ -182,11 +182,12 @@ Two to four players, at a board on the wall for every room.
 
 ## ⌨️ Commands
 
-- `/mgg` opens the lobby. The minimap button does the same.
-- Right-click the minimap button to jump back to your game or table.
-- `/mgg flavor` opens the theme settings.
-- `/mgg reset` puts every window back to its first size and place.
-- `/mgg welcome` shows the welcome tips again.
+- **/mgg** opens the lobby.
+- **/mgg flavor** opens the theme settings.
+- **/mgg reset** puts every window back to its first size and place.
+- **/mgg welcome** shows the welcome tips again.
+
+**Minimap button:** left-click for the lobby, right-click to go back to your table, drag to move it.
 
 ## 📌 Good to know
 
@@ -194,33 +195,13 @@ Two to four players, at a board on the wall for every room.
 - **Keep it updated.** Shuffleboard needs 0.10 for everyone at the table. The player list marks anyone on an **Older** or **Newer** version.
 - **Built to get through.** If a guildmate's messages can't reach you on the guild channel, the addon whispers instead, so games and chat keep working.
 - **Trial accounts can't send addon messages** on WoW Forever, so they can only practice against Jester.
-- **Safe to /reload:** a game in progress comes back after a `/reload`.
+- **Safe to /reload:** a game in progress comes back after a **/reload**.
 
 ## 🔮 What's next
 
 - **More card games** on the shared card table.
 
 Got a game you'd love to play at the tavern? Suggest it.
-
-## 👪 The Mali family
-
-Mali's Tavern is one of the Mali family of addons for WoW Forever. They share one look and one Flavor setup. Its siblings:
-- **[Mali Music Player](https://www.curseforge.com/wow/addons/malimusicplayer)**
-- **[Mali Fishing](https://www.curseforge.com/wow/addons/malifishing)**
-- **[Mali Shards](https://www.curseforge.com/wow/addons/malishards)**
-- **[Mali Auto Open](https://www.curseforge.com/wow/addons/maliautoopen)**
-
-## 🙏 Thanks
-
-- **Ithras Grimvalor**, for testing the very first tables and games.
-- **Storyhunter Xp**, for testing the games with me and helping find the bugs that need finding.
-- **[wago.tools](https://wago.tools)**, for its game data exports. The emote voices at the tables come from its EmotesText and EmotesTextSound tables.
-- **The Inter typeface**, by Rasmus Andersson, under the SIL Open Font License (see `media/Inter-OFL.txt`).
-- **The Poppins typeface**, by the Poppins Project Authors, used at the card table, under the SIL Open Font License (see `media/fonts/OFL-Poppins.txt`).
-- **The Comic Relief typeface**, by the Comic Relief Project Authors, drawn into the chalk on the darts scoreboards, under the SIL Open Font License.
-- **The Crimson Pro typeface**, by the Crimson Pro Project Authors, drawn into the card corners, under the SIL Open Font License.
-
-Mali's Tavern is a fan-made add-on, not affiliated with or endorsed by Blizzard Entertainment.
 
 ## 🛠️ For developers
 
@@ -273,8 +254,22 @@ Tables, chat, watching, rematches, resyncs, the gear menu and practice tables al
 
 **Packaging.** `.pkgmeta` leaves `art/` and `tests/` out of CurseForge builds.
 
-## 📄 License
+💜 Part of the **Mali family** of addons for WoW Forever, alongside [Mali Music Player](https://www.curseforge.com/wow/addons/malimusicplayer), [Mali Fishing](https://www.curseforge.com/wow/addons/malifishing), [Mali Shards](https://www.curseforge.com/wow/addons/malishards) and [Mali Auto Open](https://www.curseforge.com/wow/addons/maliautoopen).
 
-MIT. See `LICENSE`. Build on it, borrow from it, make your own games.
+## 🙏 Thanks
 
-The Inter font files in `media/` are under the SIL Open Font License 1.1 (see `media/Inter-OFL.txt`).
+*   🧪 **Ithras Grimvalor**, for testing the very first tables and games.
+*   🧪 **Storyhunter Xp**, for testing the games with me and helping find the bugs that need finding.
+*   🧭 **[wago.tools](https://wago.tools)**, for its game data exports. The emote voices at the tables come from its EmotesText and EmotesTextSound tables.
+*   🔤 **[The Inter typeface](https://rsms.me/inter/)**, by Rasmus Andersson.
+*   🔤 **[The Poppins typeface](https://github.com/itfoundry/Poppins)**, by the Poppins Project Authors, used at the card table.
+*   🔤 **[The Comic Relief typeface](https://github.com/loudifier/Comic-Relief)**, by the Comic Relief Project Authors, drawn into the chalk on the darts scoreboards.
+*   🔤 **[The Crimson Pro typeface](https://github.com/Fonthausen/CrimsonPro)**, by the Crimson Pro Project Authors, drawn into the card corners.
+
+All four typefaces are under the [SIL Open Font License](https://openfontlicense.org/).
+
+Mali's Tavern is a fan-made add-on, not affiliated with or endorsed by Blizzard Entertainment.
+
+## 🔓 Open source
+
+Mali's Tavern is open source under the MIT license. If you're making an addon of your own, you're welcome to learn from the code or build on it. If you do, a nod in my direction is always appreciated.

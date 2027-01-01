@@ -2,7 +2,7 @@
 ## Title: Mali's Tavern
 ## Notes: Turn-based games with your guildmates and friends, in a lobby with tables.
 ## Author: Mali
-## Version: 0.10.3
+## Version: 0.10.4
 ## IconTexture: Interface\AddOns\MaliGuildGames\media\icon
 ## AddonCompartmentFunc: MaliGuildGames_OnCompartmentClick
 ## SavedVariables: MaliGuildGamesDB
